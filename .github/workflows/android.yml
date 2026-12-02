@@ -6,7 +6,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -16,7 +16,26 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Select bootstrap JDK
+        run: echo "BOOT_JDK=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
           java-version: '25'
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf build-essential clang zip unzip libcups2-dev libfontconfig1-dev libxt-dev libxtst-dev libxrandr-dev libxrender-dev libxext-dev
+      - name: Install Java 8 legacy compiler
+        if: matrix.java == 8
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 -o ndk8.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
+          echo 'ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c  ndk8.zip' | sha256sum -c
+          unzip -q ndk8.zip
+          rm ndk8.zip
+          echo "ANDROID_NDK8_HOME=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
       - name: Install Android NDK
         run: |
           ndk="$ANDROID_HOME/ndk/27.3.13750724"

@@ -18,6 +18,20 @@
  
  /*
   * Try to get the interface index.
+@@ -1325,6 +1329,13 @@
+     memset((char *)&ifr, 0, sizeof(ifr));
+     strncpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name) - 1);
+     if (ioctl(sock, SIOCGIFHWADDR, &ifr) < 0) {
++#ifdef __ANDROID__
++        /* Android may withhold the hardware address from an app. */
++        if (errno == EACCES || errno == EPERM) {
++            close(sock);
++            return -1;
++        }
++#endif
+         JNU_ThrowByNameWithMessageAndLastError
+             (env, JNU_JAVANETPKG "SocketException", "ioctl(SIOCGIFHWADDR) failed");
+         close(sock);
 --- a/net_util_md.c
 +++ b/net_util_md.c
 @@ -129,7 +129,7 @@

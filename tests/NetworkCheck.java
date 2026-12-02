@@ -32,10 +32,22 @@ public class NetworkCheck {
             if (addr instanceof Inet6Address && addr.isLinkLocalAddress()) {
                 check(((Inet6Address) addr).getScopeId() == wifi.getIndex(), "incorrect scope");
                 check(entry.getNetworkPrefixLength() > 0 && entry.getNetworkPrefixLength() <= 128, "invalid prefix");
+                String local = addr.getHostAddress().split("%", 2)[0];
+                for (String zone : new String[]{wifi.getName(), Integer.toString(wifi.getIndex())}) {
+                    Inet6Address resolved = (Inet6Address) InetAddress.getByName(local + "%" + zone);
+                    check(resolved.getScopeId() == wifi.getIndex() && resolved.equals(addr), "local scope " + zone);
+                }
                 found = true;
             }
         }
         check(found, "link-local IPv6 absent from interface enumeration");
+        loopback("::1");
+        loopback("127.0.0.1");
+        if (args.length == 1) {
+            System.out.println("PASS Java " + System.getProperty("java.version")
+                    + " - interface, prefix, scope, IPv6 and IPv4 dual-stack NIO");
+            return;
+        }
         for (String zone : new String[]{wifi.getName(), Integer.toString(wifi.getIndex())}) {
             Inet6Address addr = (Inet6Address) InetAddress.getByName(args[1] + "%" + zone);
             check(addr.getScopeId() == wifi.getIndex(), "wrong resolved scope " + zone);
@@ -46,8 +58,6 @@ public class NetworkCheck {
                 check(s.getInputStream().read() == 77, "TCP echo " + zone);
             }
         }
-        loopback("::1");
-        loopback("127.0.0.1");
         System.out.println("PASS Java " + System.getProperty("java.version")
                 + " - interface, prefix, named/numeric IPv6 peer, IPv6 and IPv4 dual-stack NIO");
     }

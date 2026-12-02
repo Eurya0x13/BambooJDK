@@ -1,0 +1,503 @@
+diff --git a/src/hotspot/cpu/aarch64/aarch64.ad b/src/hotspot/cpu/aarch64/aarch64.ad
+index fea6a3d7d115e7920c62c1e069f75a53a2e2adb8..bc6a51f9f419e2c3912ed65bfb3653463e50723c 100644
+--- a/src/hotspot/cpu/aarch64/aarch64.ad
++++ b/src/hotspot/cpu/aarch64/aarch64.ad
+@@ -1625,9 +1625,17 @@ int MachCallStaticJavaNode::ret_addr_offset()
+   return off;
+ }
+ 
++#ifdef __ANDROID__
++#include "android_aarch64.hpp"
++#endif
++
+ int MachCallDynamicJavaNode::ret_addr_offset()
+ {
++#ifdef __ANDROID__
++  return android_aarch64::ic_return_offset;
++#else
+   return 16; // movz, movk, movk, bl
++#endif
+ }
+ 
+ int MachCallRuntimeNode::ret_addr_offset() {
+diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
+index 3be34786f19c39e7713694b6f8ac394713a70b1a..36303c35173a20d128927b82e81becfc189fbdea 100644
+--- a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
+@@ -28,6 +28,9 @@
+ #include "precompiled.hpp"
+ #include "asm/assembler.hpp"
+ #include "asm/assembler.inline.hpp"
++#ifdef __ANDROID__
++#include "android_aarch64.hpp"
++#endif
+ #include "ci/ciEnv.hpp"
+ #include "compiler/compileTask.hpp"
+ #include "compiler/disassembler.hpp"
+@@ -991,10 +994,11 @@ void MacroAssembler::c2bool(Register x) {
+ 
+ address MacroAssembler::ic_call(address entry, jint method_index) {
+   RelocationHolder rh = virtual_call_Relocation::spec(pc(), method_index);
+-  // address const_ptr = long_constant((jlong)Universe::non_oop_word());
+-  // uintptr_t offset;
+-  // ldr_constant(rscratch2, const_ptr);
++#ifdef __ANDROID__
++  android_aarch64::emit_ic_value(*this, (uintptr_t)Universe::non_oop_word());
++#else
+   movptr(rscratch2, (uintptr_t)Universe::non_oop_word());
++#endif
+   return trampoline_call(Address(entry, rh));
+ }
+ 
+@@ -1652,6 +1656,9 @@ void MacroAssembler::null_check(Register reg, int offset) {
+ // public methods
+ 
+ void MacroAssembler::mov(Register r, Address dest) {
++#ifdef __ANDROID__
++  if (android_aarch64::load_tagged_external(*this, r, dest)) return;
++#endif
+   code_section()->relocate(pc(), dest.rspec());
+   uint64_t imm64 = (uint64_t)dest.target();
+   movptr(r, imm64);
+@@ -4860,6 +4867,9 @@ address MacroAssembler::read_polling_page(Register r, relocInfo::relocType rtype
+ }
+ 
+ void MacroAssembler::adrp(Register reg1, const Address &dest, uint64_t &byte_offset) {
++#ifdef __ANDROID__
++  if (android_aarch64::load_tagged_external(*this, reg1, dest, &byte_offset)) return;
++#endif
+   relocInfo::relocType rtype = dest.rspec().reloc()->type();
+   uint64_t low_page = (uint64_t)CodeCache::low_bound() >> 12;
+   uint64_t high_page = (uint64_t)(CodeCache::high_bound()-1) >> 12;
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390fe7c14cf5 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -140,7 +140,7 @@
+ // for timer info max values which include all bits
+ #define ALL_64_BITS CONST64(0xFFFFFFFFFFFFFFFF)
+ 
+-#ifdef MUSL_LIBC
++#if defined(MUSL_LIBC) || (defined(__ANDROID__) && __ANDROID_API__ < 24)
+ // dlvsym is not a part of POSIX
+ // and musl libc doesn't implement it.
+ static void *dlvsym(void *handle,
+@@ -218,6 +218,8 @@ static int clock_tics_per_sec = 100;
+ // avoid this
+ static bool suppress_primordial_thread_resolution = false;
+ 
++static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen);
++
+ // utility functions
+ 
+ julong os::Linux::available_memory_in_container() {
+@@ -375,11 +377,11 @@ bool os::Linux::get_tick_information(CPUPerfTicks* pticks, int which_logical_cpu
+ }
+ 
+ #ifndef SYS_gettid
+-// i386: 224, ia64: 1105, amd64: 186, sparc: 143
++// i386 & arm: 224, ia64: 1105, amd64: 186, sparc: 143
+   #ifdef __ia64__
+     #define SYS_gettid 1105
+   #else
+-    #ifdef __i386__
++    #if defined(__i386__) || defined(__arm__)
+       #define SYS_gettid 224
+     #else
+       #ifdef __amd64__
+@@ -387,6 +389,8 @@ bool os::Linux::get_tick_information(CPUPerfTicks* pticks, int which_logical_cpu
+       #else
+         #ifdef __sparc__
+           #define SYS_gettid 143
++        #elif defined(__arm64__) || defined(__aarch64__)
++          #define SYS_gettid 178
+         #else
+           #error define gettid for the arch
+         #endif
+@@ -574,6 +578,7 @@ extern "C" void breakpoint() {
+ // detecting pthread library
+ 
+ void os::Linux::libpthread_init() {
++#ifndef __ANDROID__
+   // Save glibc and pthread version strings.
+ #if !defined(_CS_GNU_LIBC_VERSION) || \
+     !defined(_CS_GNU_LIBPTHREAD_VERSION)
+@@ -598,6 +603,9 @@ void os::Linux::libpthread_init() {
+   confstr(_CS_GNU_LIBPTHREAD_VERSION, str, n);
+   os::Linux::set_libpthread_version(str);
+ #endif
++#else
++  os::Linux::set_libpthread_version("NPTL");
++#endif
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////
+@@ -1439,7 +1447,13 @@ int os::current_process_id() {
+ 
+ // This must be hard coded because it's the system's temporary
+ // directory not the java application's temp directory, ala java.io.tmpdir.
+-const char* os::get_temp_directory() { return "/tmp"; }
++const char* os::get_temp_directory() {
++#ifndef __ANDROID__
++  return "/tmp";
++#else
++  return "/data/tmp";
++#endif
++}
+ 
+ // check if addr is inside libjvm.so
+ bool os::address_is_in_vm(address addr) {
+@@ -1511,6 +1525,30 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+   return false;
+ }
+ 
++static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen) {
++  FILE *fp = fopen("/proc/self/maps", "r");
++  assert(fp, "Failed to open /proc/self/maps");
++  if (!fp) {
++    return false;
++  }
++
++  char maps_buffer[2048];
++  while (fgets(maps_buffer, 2048, fp) != NULL) {
++    if (strstr(maps_buffer, so_name) == NULL) {
++      continue;
++    }
++
++    char *so_path = strchr(maps_buffer, '/');
++    so_path[strlen(so_path) - 1] = '\0'; // Cut trailing \n
++    jio_snprintf(buf, buflen, "%s", so_path);
++    fclose(fp);
++    return true;
++  }
++
++  fclose(fp);
++  return false;
++}
++
+ // Remember the stack's state. The Linux dynamic linker will change
+ // the stack to 'executable' at most once, so we must safepoint only once.
+ bool os::Linux::_stack_is_executable = false;
+@@ -1844,6 +1882,7 @@ void * os::Linux::dll_load_in_vmthread(const char *filename, char *ebuf,
+ }
+ 
+ const char* os::Linux::dll_path(void* lib) {
++#ifdef RTLD_DI_LINKMAP
+   struct link_map *lmap;
+   const char* l_path = nullptr;
+   assert(lib != nullptr, "dll_path parameter must not be null");
+@@ -1853,6 +1892,9 @@ const char* os::Linux::dll_path(void* lib) {
+     l_path = lmap->l_name;
+   }
+   return l_path;
++#else
++  return NULL;
++#endif
+ }
+ 
+ static unsigned count_newlines(const char* s) {
+@@ -2608,6 +2650,20 @@ void os::jvm_path(char *buf, jint buflen) {
+                                          CAST_FROM_FN_PTR(address, os::jvm_path),
+                                          dli_fname, sizeof(dli_fname), nullptr);
+   assert(ret, "cannot locate libjvm");
++
++#ifdef __ANDROID__
++  if (dli_fname[0] == '\0') {
++    return;
++  }
++
++  if (strchr(dli_fname, '/') == NULL) {
++    bool ok = read_so_path_from_maps(dli_fname, buf, buflen);
++    assert(ok, "unable to turn relative libjvm.so path into absolute");
++    return;
++  }
++
++  snprintf(buf, buflen, /* "%s/lib/%s/server/%s", java_home_var, cpu_arch, */ "%s", dli_fname);
++#else // !__ANDROID__
+   char *rp = nullptr;
+   if (ret && dli_fname[0] != '\0') {
+     rp = os::Posix::realpath(dli_fname, buf, buflen);
+@@ -2673,6 +2729,7 @@ void os::jvm_path(char *buf, jint buflen) {
+       }
+     }
+   }
++#endif
+ 
+   strncpy(saved_jvm_path, buf, MAXPATHLEN);
+   saved_jvm_path[MAXPATHLEN - 1] = '\0';
+@@ -2988,7 +3045,8 @@ void os::Linux::sched_getcpu_init() {
+   }
+ 
+   if (sched_getcpu() == -1) {
+-    vm_exit_during_initialization("getcpu(2) system call not supported by kernel");
++    // vm_exit_during_initialization
++    warning("getcpu(2) system call not supported by kernel");
+   }
+ }
+ 
+@@ -3629,6 +3687,7 @@ bool os::Linux::hugetlbfs_sanity_check(bool warn, size_t page_size) {
+ }
+ 
+ bool os::Linux::shm_hugetlbfs_sanity_check(bool warn, size_t page_size) {
++#ifndef __ANDROID__
+   // Try to create a large shared memory segment.
+   int shmid = shmget(IPC_PRIVATE, page_size, SHM_HUGETLB|IPC_CREAT|SHM_R|SHM_W);
+   if (shmid == -1) {
+@@ -3650,6 +3709,10 @@ bool os::Linux::shm_hugetlbfs_sanity_check(bool warn, size_t page_size) {
+   // Managed to create a segment, now delete it.
+   shmctl(shmid, IPC_RMID, nullptr);
+   return true;
++#else
++  warning("UseSHM not supported on this platform");
++  return false;
++#endif
+ }
+ 
+ // From the coredump_filter documentation:
+@@ -3883,6 +3946,8 @@ void os::large_page_init() {
+   #define SHM_HUGETLB 04000
+ #endif
+ 
++#ifndef __ANDROID__
++
+ #define shm_warning_format(format, ...)              \
+   do {                                               \
+     if (UseLargePages &&                             \
+@@ -3975,8 +4040,11 @@ static char* shmat_large_pages(int shmid, size_t bytes, size_t alignment, char*
+   }
+ }
+ 
++#endif // !__ANDROID__
++
+ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment,
+                                             char* req_addr, bool exec) {
++#ifndef __ANDROID__
+   // "exec" is passed in but not used.  Creating the shared image for
+   // the code cache doesn't have an SHM_X executable permission to check.
+   assert(UseLargePages && UseSHM, "only for SHM large pages");
+@@ -4021,6 +4089,10 @@ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment,
+   shmctl(shmid, IPC_RMID, nullptr);
+ 
+   return addr;
++#else
++  assert(0, "SHM not supported on this platform");
++ return NULL;
++#endif // !__ANDROID__
+ }
+ 
+ static void log_on_commit_special_failure(char* req_addr, size_t bytes,
+@@ -4147,8 +4219,13 @@ char* os::pd_reserve_memory_special(size_t bytes, size_t alignment, size_t page_
+ }
+ 
+ bool os::Linux::release_memory_special_shm(char* base, size_t bytes) {
++#ifndef __ANDROID__
+   // detaching the SHM segment will also delete it, see reserve_memory_special_shm()
+   return shmdt(base) == 0;
++#else
++  assert(0, "SHM not supported on this platform");
++  return false;
++#endif // SUPPORTS_SHM
+ }
+ 
+ bool os::Linux::release_memory_special_huge_tlbfs(char* base, size_t bytes) {
+@@ -5232,7 +5309,46 @@ bool os::is_thread_cpu_time_supported() {
+ // Linux doesn't yet have a (official) notion of processor sets,
+ // so just return the system wide load average.
+ int os::loadavg(double loadavg[], int nelem) {
+-  return ::getloadavg(loadavg, nelem);
++#ifndef __ANDROID__
++   return ::getloadavg(loadavg, nelem);
++#else
++/*
++ * Copyright (C) 2018 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++  if (nelem < 0) return -1;
++  if (nelem > 3) nelem = 3;
++  struct sysinfo si;
++  if (sysinfo(&si) == -1) return -1;
++  for (int i = 0; i < nelem; ++i) {
++    loadavg[i] = static_cast<double>(si.loads[i]) / static_cast<double>(1 << SI_LOAD_SHIFT);
++  }
++  return nelem;
++#endif
+ }
+ 
+ // Get the default path to the core file
+diff --git a/src/java.base/unix/native/libjava/TimeZone_md.c b/src/java.base/unix/native/libjava/TimeZone_md.c
+index eaf00fa1027f099e8540b3ca11f15001531bbbdf..b1d45dc03c547ad27cd417ab7eddd59157d20f7f 100644
+--- a/src/java.base/unix/native/libjava/TimeZone_md.c
++++ b/src/java.base/unix/native/libjava/TimeZone_md.c
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include <stdlib.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include <stdio.h>
+ #include <strings.h>
+ #include <time.h>
+@@ -510,6 +513,10 @@ findJavaTZ_md(const char *java_home_dir)
+     tz = getenv("TZ");
+ 
+     if (tz == NULL || *tz == '\0') {
++#ifdef __ANDROID__
++        char zone[PROP_VALUE_MAX];
++        if (__system_property_get("persist.sys.timezone", zone) > 0) return strdup(zone);
++#endif
+         tz = getPlatformTimeZoneID();
+         freetz = tz;
+     }
+diff --git a/src/java.base/unix/native/libjava/java_props_md.c b/src/java.base/unix/native/libjava/java_props_md.c
+index 230de04c079f4af5a5b68ae94025ca7ef4ee99cc..56511fb9b0f90b76a14d229508046686ab2ea0f1 100644
+--- a/src/java.base/unix/native/libjava/java_props_md.c
++++ b/src/java.base/unix/native/libjava/java_props_md.c
+@@ -46,6 +46,100 @@
+ #include "java_props_macosx.h"
+ #endif
+ 
++#ifdef __ANDROID__
++// From https://android.googlesource.com/platform/bionic/+/master/libc/bionic/langinfo.cpp
++/*
++ * Copyright (C) 2016 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++char* nl_langinfo(nl_item item) {
++  const char* result = "";
++  switch (item) {
++    case CODESET: result = (MB_CUR_MAX == 1) ? "ASCII" : "UTF-8"; break;
++    case D_T_FMT: result = "%F %T %z"; break;
++    case D_FMT: result = "%F"; break;
++    case T_FMT: result = "%T"; break;
++    case T_FMT_AMPM: result = "%I:%M:%S %p"; break;
++    case AM_STR: result = "AM"; break;
++    case PM_STR: result = "PM"; break;
++    case DAY_1: result = "Sunday"; break;
++    case DAY_2: result = "Monday"; break;
++    case DAY_3: result = "Tuesday"; break;
++    case DAY_4: result = "Wednesday"; break;
++    case DAY_5: result = "Thursday"; break;
++    case DAY_6: result = "Friday"; break;
++    case DAY_7: result = "Saturday"; break;
++    case ABDAY_1: result = "Sun"; break;
++    case ABDAY_2: result = "Mon"; break;
++    case ABDAY_3: result = "Tue"; break;
++    case ABDAY_4: result = "Wed"; break;
++    case ABDAY_5: result = "Thu"; break;
++    case ABDAY_6: result = "Fri"; break;
++    case ABDAY_7: result = "Sat"; break;
++    case MON_1: result = "January"; break;
++    case MON_2: result = "February"; break;
++    case MON_3: result = "March"; break;
++    case MON_4: result = "April"; break;
++    case MON_5: result = "May"; break;
++    case MON_6: result = "June"; break;
++    case MON_7: result = "July"; break;
++    case MON_8: result = "August"; break;
++    case MON_9: result = "September"; break;
++    case MON_10: result = "October"; break;
++    case MON_11: result = "November"; break;
++    case MON_12: result = "December"; break;
++    case ABMON_1: result = "Jan"; break;
++    case ABMON_2: result = "Feb"; break;
++    case ABMON_3: result = "Mar"; break;
++    case ABMON_4: result = "Apr"; break;
++    case ABMON_5: result = "May"; break;
++    case ABMON_6: result = "Jun"; break;
++    case ABMON_7: result = "Jul"; break;
++    case ABMON_8: result = "Aug"; break;
++    case ABMON_9: result = "Sep"; break;
++    case ABMON_10: result = "Oct"; break;
++    case ABMON_11: result = "Nov"; break;
++    case ABMON_12: result = "Dec"; break;
++    case ERA: result = ""; break;
++    case ERA_D_FMT: result = ""; break;
++    case ERA_D_T_FMT: result = ""; break;
++    case ERA_T_FMT: result = ""; break;
++    case ALT_DIGITS: result = ""; break;
++    case RADIXCHAR: result = "."; break;
++    case THOUSEP: result = ""; break;
++    case YESEXPR: result = "^[yY]"; break;
++    case NOEXPR: result = "^[nN]"; break;
++    case CRNCYSTR: result = ""; break;
++    default: break;
++  }
++  return (char*) result;
++}
++#endif
++
+ #if defined(_ALLBSD_SOURCE)
+ #if !defined(P_tmpdir)
+ #include <paths.h>
+@@ -90,6 +184,10 @@ mapLookup(char* map[], const char* key, char** value) {
+ #define P_tmpdir "/var/tmp"
+ #endif
+ 
++#ifdef __ANDROID__
++#include "android_locale.h"
++#endif
++
+ static int ParseLocale(JNIEnv* env, int cat, char ** std_language, char ** std_script,
+                        char ** std_country, char ** std_variant, char ** std_encoding) {
+     char *temp = NULL;
+@@ -98,6 +196,11 @@ static int ParseLocale(JNIEnv* env, int cat, char ** std_language, char ** std_s
+     char *p, *encoding_variant, *old_temp, *old_ev;
+     char *lc;
+ 
++#ifdef __ANDROID__
++    if (androidLocale(env, std_language, std_script, std_country, std_variant, std_encoding)) return 1;
++    if ((*env)->ExceptionCheck(env)) return 0;
++#endif
++
+     /* Query the locale set for the category */
+ 
+ #ifdef MACOSX

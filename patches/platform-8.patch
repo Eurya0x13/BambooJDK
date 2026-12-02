@@ -1,0 +1,702 @@
+diff --git a/hotspot/src/cpu/aarch64/vm/aarch64.ad b/hotspot/src/cpu/aarch64/vm/aarch64.ad
+index 7341ddf87f9cb51399647331b06956cebc11cfda..e77bc5bdb642cf03cc700797f2d1dc8858f031d2 100644
+--- a/hotspot/src/cpu/aarch64/vm/aarch64.ad
++++ b/hotspot/src/cpu/aarch64/vm/aarch64.ad
+@@ -1387,9 +1387,17 @@ int MachCallStaticJavaNode::ret_addr_offset()
+   return off;
+ }
+ 
++#ifdef __ANDROID__
++#include "android_aarch64.hpp"
++#endif
++
+ int MachCallDynamicJavaNode::ret_addr_offset()
+ {
++#ifdef __ANDROID__
++  return android_aarch64::ic_return_offset;
++#else
+   return 16; // movz, movk, movk, bl
++#endif
+ }
+ 
+ int MachCallRuntimeNode::ret_addr_offset() {
+diff --git a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp b/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp
+index 4725e16c494562198da79d49a6c784c3db6dc726..1e85464ae7a467a70b76f2e0fdae7c0da1b6d737 100644
+--- a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp
++++ b/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp
+@@ -30,6 +30,9 @@
+ #include "precompiled.hpp"
+ #include "asm/assembler.hpp"
+ #include "asm/assembler.inline.hpp"
++#ifdef __ANDROID__
++#include "android_aarch64.hpp"
++#endif
+ #include "interpreter/interpreter.hpp"
+ 
+ #include "compiler/disassembler.hpp"
+@@ -782,10 +785,11 @@ void MacroAssembler::c2bool(Register x) {
+ 
+ address MacroAssembler::ic_call(address entry) {
+   RelocationHolder rh = virtual_call_Relocation::spec(pc());
+-  // address const_ptr = long_constant((jlong)Universe::non_oop_word());
+-  // unsigned long offset;
+-  // ldr_constant(rscratch2, const_ptr);
++#ifdef __ANDROID__
++  android_aarch64::emit_ic_value(*this, (uintptr_t)Universe::non_oop_word());
++#else
+   movptr(rscratch2, (uintptr_t)Universe::non_oop_word());
++#endif
+   return trampoline_call(Address(entry, rh));
+ }
+ 
+@@ -1427,6 +1431,9 @@ void MacroAssembler::null_check(Register reg, int offset) {
+ // public methods
+ 
+ void MacroAssembler::mov(Register r, Address dest) {
++#ifdef __ANDROID__
++  if (android_aarch64::load_tagged_external(*this, r, dest)) return;
++#endif
+   code_section()->relocate(pc(), dest.rspec());
+   u_int64_t imm64 = (u_int64_t)dest.target();
+   movptr(r, imm64);
+@@ -4006,6 +4013,9 @@ address MacroAssembler::read_polling_page(Register r, relocInfo::relocType rtype
+ }
+ 
+ void MacroAssembler::adrp(Register reg1, const Address &dest, unsigned long &byte_offset) {
++#ifdef __ANDROID__
++  if (android_aarch64::load_tagged_external(*this, reg1, dest, &byte_offset)) return;
++#endif
+   relocInfo::relocType rtype = dest.rspec().reloc()->type();
+   unsigned long low_page = (unsigned long)CodeCache::low_bound() >> 12;
+   unsigned long high_page = (unsigned long)(CodeCache::high_bound()-1) >> 12;
+diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_linux.cpp
+index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00152d90d8 100644
+--- a/hotspot/src/os/linux/vm/os_linux.cpp
++++ b/hotspot/src/os/linux/vm/os_linux.cpp
+@@ -22,6 +22,8 @@
+  *
+  */
+ 
++// [TODO if need] Android SHM: use https://github.com/pelya/android-shmem
++
+ // no precompiled headers
+ #include "classfile/classLoader.hpp"
+ #include "classfile/systemDictionary.hpp"
+@@ -93,11 +95,17 @@
+ # include <semaphore.h>
+ # include <fcntl.h>
+ # include <string.h>
+-# include <syscall.h>
+ # include <sys/sysinfo.h>
++#ifndef __ANDROID__
+ # include <gnu/libc-version.h>
++#endif
+ # include <sys/ipc.h>
++#if !defined(__ANDROID__)
++# include <syscall.h>
+ # include <sys/shm.h>
++#else
++# include <sys/syscall.h>
++#endif
+ # include <link.h>
+ # include <stdint.h>
+ # include <inttypes.h>
+@@ -105,6 +113,10 @@
+ 
+ PRAGMA_FORMAT_MUTE_WARNINGS_FOR_GCC
+ 
++#ifdef __ANDROID__
++# define DISABLE_SHM
++#endif
++
+ #ifndef _GNU_SOURCE
+   #define _GNU_SOURCE
+   #include <sched.h>
+@@ -168,6 +180,7 @@ sigset_t SR_sigset;
+ static pthread_mutex_t dl_mutex;
+ 
+ // Declarations
++static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen);
+ static void unpackTime(timespec* absTime, bool isAbsolute, jlong time);
+ 
+ // utility functions
+@@ -255,11 +268,11 @@ bool os::have_special_privileges() {
+ 
+ 
+ #ifndef SYS_gettid
+-// i386: 224, ia64: 1105, amd64: 186, sparc 143
++// i386: 224, ia64: 1105, amd64: 186, sparc: 143, aarch64: 178
+   #ifdef __ia64__
+     #define SYS_gettid 1105
+   #else
+-    #ifdef __i386__
++    #if defined(__i386__)
+       #define SYS_gettid 224
+     #else
+       #ifdef __amd64__
+@@ -268,7 +281,11 @@ bool os::have_special_privileges() {
+         #ifdef __sparc__
+           #define SYS_gettid 143
+         #else
+-          #error define gettid for the arch
++          #if defined(__arm64__) || defined(__aarch64__)
++            #define SYS_gettid 178
++          #else
++            #error define gettid for the arch
++          #endif
+         #endif
+       #endif
+     #endif
+@@ -595,6 +612,10 @@ void os::Linux::libpthread_init() {
+ # define _CS_GNU_LIBPTHREAD_VERSION 3
+ # endif
+ 
++#ifdef __ANDROID__
++  os::Linux::set_glibc_version("android bionic libc api-21");
++  os::Linux::set_libpthread_version("android bionic libc api-21 NPTL");
++#else
+   size_t n = confstr(_CS_GNU_LIBC_VERSION, NULL, 0);
+   if (n > 0) {
+      char *str = (char *)malloc(n, mtInternal);
+@@ -630,6 +651,7 @@ void os::Linux::libpthread_init() {
+     // glibc before 2.3.2 only has LinuxThreads.
+     os::Linux::set_libpthread_version("linuxthreads");
+   }
++#endif // __ANDROID__
+ 
+   if (strstr(libpthread_version(), "NPTL")) {
+      os::Linux::set_is_NPTL();
+@@ -1381,13 +1403,19 @@ jlong os::javaTimeMillis() {
+ #endif
+ 
+ void os::Linux::clock_init() {
++#ifdef __ANDROID__
++  struct timespec ts;
++  if (::clock_getres(CLOCK_MONOTONIC, &ts) == 0 && ::clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
++    _clock_gettime = ::clock_gettime;
++    return;
++  }
++#else
+   // we do dlopen's in this particular order due to bug in linux
+   // dynamical loader (see 6348968) leading to crash on exit
+   void* handle = dlopen("librt.so.1", RTLD_LAZY);
+   if (handle == NULL) {
+     handle = dlopen("librt.so", RTLD_LAZY);
+   }
+-
+   if (handle) {
+     int (*clock_getres_func)(clockid_t, struct timespec*) =
+            (int(*)(clockid_t, struct timespec*))dlsym(handle, "clock_getres");
+@@ -1415,6 +1443,7 @@ void os::Linux::clock_init() {
+       }
+     }
+   }
++#endif
+   warning("No monotonic clock was available - timed services may " \
+           "be adversely affected if the time-of-day clock changes");
+ }
+@@ -1784,6 +1813,9 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+   assert(buf != NULL, "sanity check");
+ 
+   Dl_info dlinfo;
++
++  // Android bionic libc does not have the bug below.
++#ifndef __ANDROID__
+   struct _address_to_library_name data;
+ 
+   // There is a bug in old glibc dladdr() implementation that it could resolve
+@@ -1802,6 +1834,7 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+      if (offset) *offset = addr - data.base;
+      return true;
+   }
++#endif // !__ANDROID__
+   if (dladdr((void*)addr, &dlinfo) != 0) {
+     if (dlinfo.dli_fname != NULL) {
+       jio_snprintf(buf, buflen, "%s", dlinfo.dli_fname);
+@@ -1817,6 +1850,30 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+   return false;
+ }
+ 
++static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen) {
++  FILE *fp = fopen("/proc/self/maps", "r");
++  assert(fp, "Failed to open /proc/self/maps");
++  if (!fp) {
++    return false;
++  }
++
++  char maps_buffer[2048];
++  while (fgets(maps_buffer, 2048, fp) != NULL) {
++    if (strstr(maps_buffer, so_name) == NULL) {
++      continue;
++    }
++
++    char *so_path = strchr(maps_buffer, '/');
++    so_path[strlen(so_path) - 1] = '\0'; // Cut trailing \n
++    jio_snprintf(buf, buflen, "%s", so_path);
++    fclose(fp);
++    return true;
++  }
++
++  fclose(fp);
++  return false;
++}
++
+   // Loads .dll/.so and
+   // in case of error it checks if .dll/.so was built for the
+   // same architecture as Hotspot is running on
+@@ -2433,6 +2490,19 @@ void os::jvm_path(char *buf, jint buflen) {
+                 CAST_FROM_FN_PTR(address, os::jvm_path),
+                 dli_fname, sizeof(dli_fname), NULL);
+   assert(ret, "cannot locate libjvm");
++#ifdef __ANDROID__
++  if (dli_fname[0] == '\0') {
++    return;
++  }
++
++  if (strchr(dli_fname, '/') == NULL) {
++    bool ok = read_so_path_from_maps(dli_fname, buf, buflen);
++    assert(ok, "unable to turn relative libjvm.so path into absolute");
++    return;
++  }
++
++  snprintf(buf, buflen, /* "%s/lib/%s/server/%s", java_home_var, cpu_arch, */ "%s", dli_fname);
++#else // !__ANDROID__
+   char *rp = NULL;
+   if (ret && dli_fname[0] != '\0') {
+     rp = realpath(dli_fname, buf);
+@@ -2491,7 +2561,7 @@ void os::jvm_path(char *buf, jint buflen) {
+       }
+     }
+   }
+-
++#endif  // __ANDROID__
+   strncpy(saved_jvm_path, buf, MAXPATHLEN);
+ }
+ 
+@@ -2986,7 +3056,11 @@ extern "C" JNIEXPORT int fork1() { return fork(); }
+ // Handle request to load libnuma symbol version 1.1 (API v1). If it fails
+ // load symbol from base version instead.
+ void* os::Linux::libnuma_dlsym(void* handle, const char *name) {
++#ifndef __ANDROID__
+   void *f = dlvsym(handle, name, "libnuma_1.1");
++#else
++  void *f = NULL;
++#endif
+   if (f == NULL) {
+     f = dlsym(handle, name);
+   }
+@@ -2996,7 +3070,11 @@ void* os::Linux::libnuma_dlsym(void* handle, const char *name) {
+ // Handle request to load libnuma symbol version 1.2 (API v2) only.
+ // Return NULL if the symbol is not defined in this particular version.
+ void* os::Linux::libnuma_v2_dlsym(void* handle, const char* name) {
++#ifndef __ANDROID__
+   return dlvsym(handle, name, "libnuma_1.2");
++#else // __ANDROID__
++  return NULL;
++#endif // !__ANDROID__
+ }
+ 
+ bool os::Linux::libnuma_init() {
+@@ -3010,6 +3088,11 @@ bool os::Linux::libnuma_init() {
+ 
+   if (sched_getcpu() != -1) { // Does it work?
+     void *handle = dlopen("libnuma.so.1", RTLD_LAZY);
++
++    if (handle == NULL) {
++      handle = dlopen("libnuma.so", RTLD_LAZY);
++    }
++
+     if (handle != NULL) {
+       set_numa_node_to_cpus(CAST_TO_FN_PTR(numa_node_to_cpus_func_t,
+                                            libnuma_dlsym(handle, "numa_node_to_cpus")));
+@@ -3605,6 +3688,13 @@ bool os::Linux::setup_large_page_type(size_t page_size) {
+     UseHugeTLBFS = false;
+   }
+ 
++#ifdef DISABLE_SHM
++  if (UseSHM) {
++    warning("UseSHM is disabled");
++    UseSHM = false;
++  }
++#endif  //DISABLE_SHM
++
+   return UseSHM;
+ }
+ 
+@@ -3636,6 +3726,7 @@ void os::large_page_init() {
+ #define SHM_HUGETLB 04000
+ #endif
+ 
++#ifndef DISABLE_SHM
+ #define shm_warning_format(format, ...)              \
+   do {                                               \
+     if (UseLargePages &&                             \
+@@ -3727,8 +3818,10 @@ static char* shmat_large_pages(int shmid, size_t bytes, size_t alignment, char*
+     return shmat_at_address(shmid, NULL);
+   }
+ }
++#endif // !DISABLE_SHM
+ 
+ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment, char* req_addr, bool exec) {
++#ifndef DISABLE_SHM
+   // "exec" is passed in but not used.  Creating the shared image for
+   // the code cache doesn't have an SHM_X executable permission to check.
+   assert(UseLargePages && UseSHM, "only for SHM large pages");
+@@ -3771,6 +3864,10 @@ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment, char
+   shmctl(shmid, IPC_RMID, NULL);
+ 
+   return addr;
++#else
++  assert(0, "SHM was disabled on compile time");
++  return NULL;
++#endif
+ }
+ 
+ static void warn_on_large_pages_failure(char* req_addr, size_t bytes, int error) {
+@@ -3934,8 +4031,12 @@ char* os::reserve_memory_special(size_t bytes, size_t alignment, char* req_addr,
+ }
+ 
+ bool os::Linux::release_memory_special_shm(char* base, size_t bytes) {
++#ifndef DISABLE_SHM
+   // detaching the SHM segment will also delete it, see reserve_memory_special_shm()
+   return shmdt(base) == 0;
++#else
++  assert(0, "SHM was disabled on compile time");
++#endif
+ }
+ 
+ bool os::Linux::release_memory_special_huge_tlbfs(char* base, size_t bytes) {
+@@ -5571,6 +5672,12 @@ bool os::dir_is_empty(const char* path) {
+ #define O_DELETE 0x10000
+ #endif
+ 
++#ifdef __ANDROID__
++int open64(const char* pathName, int flags, int mode) {
++  return ::open(pathName, flags, mode);
++}
++#endif //__ANDROID__
++
+ // Open a file. Unlink the file immediately after open returns
+ // if the specified oflag has the O_DELETE flag set.
+ // O_DELETE is used only in j2se/src/share/native/java/util/zip/ZipFile.c
+@@ -5642,7 +5749,10 @@ int os::open(const char *path, int oflag, int mode) {
+   return fd;
+ }
+ 
+-
++#ifdef __ANDROID__
++#define S_IREAD S_IRUSR
++#define S_IWRITE S_IWUSR
++#endif
+ // create binary file, rewriting existing file if required
+ int os::create_binary_file(const char* path, bool rewrite_existing) {
+   int oflags = O_WRONLY | O_CREAT;
+@@ -5876,7 +5986,11 @@ bool os::is_thread_cpu_time_supported() {
+ // Linux doesn't yet have a (official) notion of processor sets,
+ // so just return the system wide load average.
+ int os::loadavg(double loadavg[], int nelem) {
++#ifdef __ANDROID__
++  return -1;
++#else
+   return ::getloadavg(loadavg, nelem);
++#endif // !__ANDROID__
+ }
+ 
+ void os::pause() {
+diff --git a/jdk/make/lib/Awt2dLibraries.gmk b/jdk/make/lib/Awt2dLibraries.gmk
+index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7bf69d454 100644
+--- a/jdk/make/lib/Awt2dLibraries.gmk
++++ b/jdk/make/lib/Awt2dLibraries.gmk
+@@ -23,6 +23,8 @@
+ # questions.
+ #
+ 
++X_LIBS :=
++
+ WIN_AWT_LIB := $(JDK_OUTPUTDIR)/objs/libawt/awt.lib
+ 
+ ##########################################################################################
+@@ -558,7 +560,8 @@ ifeq ($(findstring $(OPENJDK_TARGET_OS),windows macosx),)
+       LIBAWT_XAWT_CFLAGS += -DINTERNAL_BUILD
+     endif
+ 
+-    LIBAWT_XAWT_FILES := \
++    LIBAWT_XAWT_FILES := list.c
++    LIBAWT_XAWT_FILES_Z := \
+         XlibWrapper.c \
+         XWindow.c \
+         XToolkit.c \
+@@ -616,8 +619,8 @@ ifeq ($(findstring $(OPENJDK_TARGET_OS),windows macosx),)
+         sun_awt_X11_GtkFileDialogPeer.c \
+         XRSurfaceData.c \
+         XRBackendNative.c
+-
+-    LIBAWT_XAWT_LDFLAGS_SUFFIX := $(LIBM) -lawt -lXext -lX11 -lXrender $(LIBDL) -lXtst -lXi -ljava -ljvm -lc
++    # -lXext -lX11 -lXrender -lXtst -lXi
++    LIBAWT_XAWT_LDFLAGS_SUFFIX := $(LIBM) -lawt $(LIBDL) -ljava -ljvm -lc
+ 
+     ifeq ($(OPENJDK_TARGET_OS), linux)
+       # To match old build, add this to LDFLAGS instead of suffix.
+@@ -792,15 +795,29 @@ ifeq ($(BUILD_HEADLESS), true)
+         -I$(JDK_TOPDIR)/src/$(OPENJDK_TARGET_OS_API_DIR)/native/sun/jdga \
+         $(foreach dir, $(LIBAWT_HEADLESS_DIRS), -I$(dir))
+ 
++#        X11Renderer.c 
++#        X11PMBlitLoops.c
++#        X11SurfaceData.c
++
++# TODO: Port below to GL4ES/Android GLES renderer.
++#        GLXGraphicsConfig.c
++#        GLXSurfaceData.c
++
++#        awt_DrawingSurface.c
++#        awt_GraphicsEnv.c
++#        awt_UNIXToolkit.c
++
+     LIBAWT_HEADLESS_FILES := \
++        awt_AWTEvent.c \
++        awt_Event.c \
+         awt_Font.c \
++        awt_Insets.c \
++        awt_Robot.c \
++        awt_util.c \
+         HeadlessToolkit.c \
+         fontpath.c \
+         VDrawingArea.c \
+         X11Color.c \
+-        X11Renderer.c \
+-        X11PMBlitLoops.c \
+-        X11SurfaceData.c \
+         X11FontScaler_md.c \
+         X11TextRenderer_md.c \
+         OGLBlitLoops.c \
+@@ -815,11 +832,9 @@ ifeq ($(BUILD_HEADLESS), true)
+         OGLSurfaceData.c \
+         OGLTextRenderer.c \
+         OGLVertexCache.c \
+-        GLXGraphicsConfig.c \
+-        GLXSurfaceData.c \
+         AccelGlyphCache.c \
+         CUPSfuncs.c
+-
++    
+     LIBAWT_HEADLESS_REORDER :=
+     ifeq ($(OPENJDK_TARGET_OS), solaris)
+       ifneq ($(OPENJDK_TARGET_CPU), x86_64)
+@@ -962,8 +977,8 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBFONTMANAGER, \
+     EXCLUDE_FILES := $(LIBFONTMANAGER_EXCLUDE_FILES) \
+         AccelGlyphCache.c, \
+     LANG := C++, \
+-    CFLAGS := $(CFLAGS_JDKLIB) $(BUILD_LIBFONTMANAGER_CFLAGS_COMMON), \
+-    CXXFLAGS := $(CXXFLAGS_JDKLIB) $(BUILD_LIBFONTMANAGER_CFLAGS_COMMON), \
++    CFLAGS := $(CFLAGS_JDKLIB) -fno-rtti $(BUILD_LIBFONTMANAGER_CFLAGS_COMMON), \
++    CXXFLAGS := $(CXXFLAGS_JDKLIB) -fno-rtti $(BUILD_LIBFONTMANAGER_CFLAGS_COMMON), \
+     OPTIMIZATION := $(LIBFONTMANAGER_OPTIMIZATION), \
+     CFLAGS_windows = -I$(JDK_TOPDIR)/src/$(OPENJDK_TARGET_OS_API_DIR)/native/sun/windows \
+         -DCC_NOEX, \
+@@ -972,7 +987,7 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBFONTMANAGER, \
+         $(subst -Wl$(COMMA)-z$(COMMA)defs,,$(LDFLAGS_JDKLIB))) $(LDFLAGS_CXX_JDK) \
+         $(call SET_SHARED_LIBRARY_ORIGIN), \
+     LDFLAGS_SUFFIX := $(BUILD_LIBFONTMANAGER_FONTLIB), \
+-    LDFLAGS_SUFFIX_linux := -lawt $(LIBM) $(LIBCXX) -ljava -ljvm -lc, \
++    LDFLAGS_SUFFIX_linux := -lawt -lawt_headless $(LIBM) -lsupc++ -ljava -ljvm -lc, \
+     LDFLAGS_SUFFIX_solaris := -lawt -lawt_headless -lc $(LIBM) $(LIBCXX) -ljava -ljvm, \
+     LDFLAGS_SUFFIX_aix := -lawt -lawt_headless $(LIBM) $(LIBCXX) -ljava -ljvm,\
+     LDFLAGS_SUFFIX_macosx := -lawt $(LIBM) $(LIBCXX) -undefined dynamic_lookup \
+@@ -989,7 +1004,7 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBFONTMANAGER, \
+ 
+ $(BUILD_LIBFONTMANAGER): $(BUILD_LIBAWT)
+ 
+-ifneq (, $(findstring $(OPENJDK_TARGET_OS), solaris aix))
++ifneq (, $(findstring $(OPENJDK_TARGET_OS), linux solaris aix))
+   $(BUILD_LIBFONTMANAGER): $(BUILD_LIBAWT_HEADLESS)
+ endif
+ 
+@@ -1100,12 +1115,12 @@ else # OPENJDK_TARGET_OS not windows
+     ifneq ($(OPENJDK_TARGET_OS), solaris)
+       JAWT_LIBS += -lawt
+     endif
+-    ifndef BUILD_HEADLESS_ONLY
+-      JAWT_LIBS += -lawt_xawt
+-    else
++    # ifndef BUILD_HEADLESS_ONLY
++      # JAWT_LIBS += -lawt_xawt
++    # else
+       JAWT_LIBS += -lawt_headless
+       HEADLESS_CFLAG += -DHEADLESS
+-    endif
++    # endif
+   endif
+ 
+   $(eval $(call SetupNativeCompilation,BUILD_LIBJAWT, \
+@@ -1131,11 +1146,11 @@ else # OPENJDK_TARGET_OS not windows
+       OBJECT_DIR := $(JDK_OUTPUTDIR)/objs/libjawt, \
+       DEBUG_SYMBOLS := $(DEBUG_ALL_BINARIES)))
+ 
+-  ifndef BUILD_HEADLESS_ONLY
+-    $(BUILD_LIBJAWT): $(BUILD_LIBAWT_XAWT)
+-  else
++  # ifndef BUILD_HEADLESS_ONLY
++    # $(BUILD_LIBJAWT): $(BUILD_LIBAWT_XAWT)
++  # else
+     $(BUILD_LIBJAWT): $(INSTALL_LIBRARIES_HERE)/$(LIBRARY_PREFIX)awt_headless$(SHARED_LIBRARY_SUFFIX)
+-  endif
++  # endif
+ 
+   ifeq ($(OPENJDK_TARGET_OS), macosx)
+     $(BUILD_LIBJAWT): $(INSTALL_LIBRARIES_HERE)/$(LIBRARY_PREFIX)awt_lwawt$(SHARED_LIBRARY_SUFFIX)
+@@ -1249,7 +1264,8 @@ ifndef BUILD_HEADLESS_ONLY
+   else ifeq ($(OPENJDK_TARGET_OS), windows)
+     LIBSPLASHSCREEN_LDFLAGS_SUFFIX += kernel32.lib user32.lib gdi32.lib delayimp.lib -DELAYLOAD:user32.dll
+   else
+-    LIBSPLASHSCREEN_LDFLAGS_SUFFIX += $(X_LIBS) -lX11 -lXext $(LIBM) -lpthread
++    # $(X_LIBS) -lX11 -lXext
++    LIBSPLASHSCREEN_LDFLAGS_SUFFIX += $(LIBM) -lpthread
+   endif
+ 
+   $(eval $(call SetupNativeCompilation,LIBSPLASHSCREEN, \
+@@ -1273,7 +1289,7 @@ ifndef BUILD_HEADLESS_ONLY
+       OBJECT_DIR := $(JDK_OUTPUTDIR)/objs/libsplashscreen, \
+       DEBUG_SYMBOLS := $(DEBUG_ALL_BINARIES)))
+ 
+-  BUILD_LIBRARIES += $(LIBSPLASHSCREEN)
++  # BUILD_LIBRARIES += $(LIBSPLASHSCREEN)
+ 
+   ifeq ($(OPENJDK_TARGET_OS), macosx)
+     $(LIBSPLASHSCREEN): $(INSTALL_LIBRARIES_HERE)/$(LIBRARY_PREFIX)osxapp$(SHARED_LIBRARY_SUFFIX)
+diff --git a/jdk/make/lib/CoreLibraries.gmk b/jdk/make/lib/CoreLibraries.gmk
+index bb915869d6735301068bd16212313be8283b2808..9929c8eef86a2d939345b0a8581c3796ca572256 100644
+--- a/jdk/make/lib/CoreLibraries.gmk
++++ b/jdk/make/lib/CoreLibraries.gmk
+@@ -30,6 +30,28 @@ WIN_VERIFY_LIB := $(JDK_OUTPUTDIR)/objs/libverify/verify.lib
+ 
+ ##########################################################################################
+ 
++ifeq ($(OPENJDK_TARGET_OS), linux)
++#    MAPFILE := $(JDK_TOPDIR)/make/mapfiles/libtinyiconv/mapfile-vers, \
++BUILD_LIBTINYICONV_SRC := iconv.cpp
++$(eval $(call SetupNativeCompilation,BUILD_LIBTINYICONV, \
++    LIBRARY := tinyiconv, \
++    OUTPUT_DIR := $(INSTALL_LIBRARIES_HERE), \
++    SRC := $(JDK_TOPDIR)/src/share/tinyiconv, \
++    LANG := C++, \
++    OPTIMIZATION := LOW, \
++    CFLAGS := $(CXXFLAGS_JDKLIB) \
++        -I$(JDK_TOPDIR)/src/share/tinyiconv, \
++    LDFLAGS := $(LDFLAGS_JDKLIB) $(LDFLAGS_CXX_JDK) \
++        $(call SET_SHARED_LIBRARY_ORIGIN), \
++    LDFLAGS_SUFFIX_posix := $(LIBCXX) -lc, \
++    OBJECT_DIR := $(JDK_OUTPUTDIR)/objs/libtinyiconv, \
++    DEBUG_SYMBOLS := true))
++
++BUILD_LIBRARIES += $(BUILD_LIBTINYICONV)
++endif
++
++##########################################################################################
++
+ BUILD_LIBFDLIBM_OPTIMIZATION := NONE
+ 
+ ifeq ($(OPENJDK_TARGET_OS), solaris)
+@@ -549,7 +571,7 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBNPT, \
+         -I$(JDK_TOPDIR)/src/$(OPENJDK_TARGET_OS_API_DIR)/npt, \
+     MAPFILE := $(JDK_TOPDIR)/make/mapfiles/libnpt/mapfile-vers, \
+     LDFLAGS := $(LDFLAGS_JDKLIB) \
+-        $(call SET_SHARED_LIBRARY_ORIGIN), \
++        $(call SET_SHARED_LIBRARY_ORIGIN) -ltinyiconv, \
+     LDFLAGS_macosx := -liconv, \
+     LDFLAGS_SUFFIX_windows := -export:nptInitialize -export:nptTerminate, \
+     LDFLAGS_SUFFIX_solaris := -lc, \
+@@ -561,4 +583,6 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBNPT, \
+     OBJECT_DIR := $(JDK_OUTPUTDIR)/objs/libnpt, \
+     DEBUG_SYMBOLS := true))
+ 
++$(BUILD_LIBNPT): $(BUILD_LIBTINYICONV)
++
+ BUILD_LIBRARIES += $(BUILD_LIBNPT)
+diff --git a/jdk/make/lib/ServiceabilityLibraries.gmk b/jdk/make/lib/ServiceabilityLibraries.gmk
+index c951b1186aa71a41a576a03642b98e688f107b1e..653c6ebe5fd8270694443147800855cc905a80ae 100644
+--- a/jdk/make/lib/ServiceabilityLibraries.gmk
++++ b/jdk/make/lib/ServiceabilityLibraries.gmk
+@@ -263,7 +263,7 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBINSTRUMENT, \
+     LDFLAGS_solaris := $(call SET_SHARED_LIBRARY_ORIGIN,/jli), \
+     LDFLAGS_macosx := -Xlinker -all_load $(JDK_OUTPUTDIR)/objs/libjli_static.a \
+         -framework Cocoa -framework Security -framework ApplicationServices, \
+-    LDFLAGS_SUFFIX := $(LIBINSTRUMENT_LDFLAGS_SUFFIX), \
++    LDFLAGS_SUFFIX := $(LIBINSTRUMENT_LDFLAGS_SUFFIX) -ltinyiconv, \
+     LDFLAGS_SUFFIX_macosx := -liconv $(LIBZ), \
+     LDFLAGS_SUFFIX_solaris := $(LIBZ) -L $(INSTALL_LIBRARIES_HERE)/jli -ljli $(LIBDL) -lc, \
+     LDFLAGS_SUFFIX_linux := $(LIBZ) -L $(INSTALL_LIBRARIES_HERE)/jli -ljli $(LIBDL), \
+@@ -281,7 +281,7 @@ ifneq (, $(findstring $(OPENJDK_TARGET_OS), macosx windows aix))
+ else
+   $(BUILD_LIBINSTRUMENT): $(INSTALL_LIBRARIES_HERE)/jli/$(LIBRARY_PREFIX)jli$(SHARED_LIBRARY_SUFFIX)
+ endif
+-$(BUILD_LIBINSTRUMENT): $(BUILD_LIBJAVA)
++$(BUILD_LIBINSTRUMENT): $(BUILD_LIBJAVA) $(BUILD_LIBTINYICONV)
+ 
+ BUILD_LIBRARIES += $(BUILD_LIBINSTRUMENT)
+ 
+diff --git a/jdk/src/solaris/native/java/lang/java_props_md.c b/jdk/src/solaris/native/java/lang/java_props_md.c
+index b03bd6ac8f1047300beb845bd3f9b14b6821638a..b297af89ed507c823d26da303e89e29ac1a1a821 100644
+--- a/jdk/src/solaris/native/java/lang/java_props_md.c
++++ b/jdk/src/solaris/native/java/lang/java_props_md.c
+@@ -33,7 +33,11 @@
+ #error "The macro ARCHPROPNAME has not been defined"
+ #endif
+ #include <sys/utsname.h>        /* For os_name and os_version */
+-#include <langinfo.h>           /* For nl_langinfo */
++#ifndef __ANDROID__
++# include <langinfo.h>           /* For nl_langinfo */
++#else
++# include "langinfo.h"
++#endif
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/types.h>
+@@ -95,6 +99,10 @@ mapLookup(char* map[], const char* key, char** value) {
+ #define P_tmpdir "/var/tmp"
+ #endif
+ 
++#ifdef __ANDROID__
++#include "android_locale.h"
++#endif
++
+ static int ParseLocale(JNIEnv* env, int cat, char ** std_language, char ** std_script,
+                        char ** std_country, char ** std_variant, char ** std_encoding) {
+     char *temp = NULL;
+@@ -103,6 +111,11 @@ static int ParseLocale(JNIEnv* env, int cat, char ** std_language, char ** std_s
+     char *p, *encoding_variant, *old_temp, *old_ev;
+     char *lc;
+ 
++#ifdef __ANDROID__
++    if (androidLocale(env, std_language, std_script, std_country, std_variant, std_encoding)) return 1;
++    if ((*env)->ExceptionCheck(env)) return 0;
++#endif
++
+     /* Query the locale set for the category */
+ 
+ #ifdef MACOSX
+diff --git a/jdk/src/solaris/native/java/util/TimeZone_md.c b/jdk/src/solaris/native/java/util/TimeZone_md.c
+index 4a094a36df21609169e2976b3763b82a5d729fda..f9f8cea889483ec12464a693703c68288c34e6e3 100644
+--- a/jdk/src/solaris/native/java/util/TimeZone_md.c
++++ b/jdk/src/solaris/native/java/util/TimeZone_md.c
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include <stdlib.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include <stdio.h>
+ #include <strings.h>
+ #include <time.h>
+@@ -798,6 +801,10 @@ findJavaTZ_md(const char *java_home_dir)
+     tz = getenv("TZ");
+ 
+     if (tz == NULL || *tz == '\0') {
++#ifdef __ANDROID__
++        char zone[PROP_VALUE_MAX];
++        if (__system_property_get("persist.sys.timezone", zone) > 0) return strdup(zone);
++#endif
+         tz = getPlatformTimeZoneID();
+         freetz = tz;
+     }

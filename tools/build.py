@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build libnet against a pinned Android JRE and replace that member in a full runtime archive."""
+"""Build the Android native libraries and package them in the matching ARM64 runtime."""
 import argparse
 import concurrent.futures
 import hashlib
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -125,19 +126,88 @@ def build(major, work, source, runtime, ndk, java):
     return so, original.relative_to(base)
 
 
-def package(runtime, so, member_path, output):
-    count = 0
+def load_alignment(path):
+    """Return the usable ELF segment alignment (including GNU RELRO), or None for data."""
+    with path.open("rb") as f:
+        header = f.read(64)
+        if header[:4] != b"\x7fELF":
+            return None
+        if header[4:6] != b"\x02\x01" or struct.unpack_from("<H", header, 18)[0] != 183:
+            raise ValueError(f"Unexpected ELF architecture: {path}")
+        offset, = struct.unpack_from("<Q", header, 32)
+        size, count = struct.unpack_from("<HH", header, 54)
+        alignments = []
+        writable = []
+        relro_ends = []
+        for i in range(count):
+            f.seek(offset + i * size)
+            kind, flags, file_offset, address, _, _, mem_size, align = struct.unpack("<IIQQQQQQ", f.read(56))
+            if kind == 1:
+                if not align or align & (align - 1) or (address - file_offset) % align:
+                    raise ValueError(f"Invalid ELF load segment: {path}")
+                alignments.append(align)
+                if flags & 2:
+                    writable.append((address, address + mem_size))
+            elif kind == 0x6474e552:  # PT_GNU_RELRO
+                relro_ends.append(address + mem_size)
+        if not alignments:
+            raise ValueError(f"ELF has no load segments: {path}")
+        # Bionic rounds RELRO protection up to a whole page. GNU ld may use
+        # 64 KiB PT_LOAD alignment but place writable data after a 4 KiB boundary.
+        for end in relro_ends:
+            if any(start <= end < limit for start, limit in writable):
+                alignments.append(end & -end)
+        return min(alignments)
+
+
+def native_members(base, jdk, freetype, net, net_path, work, strip):
+    replacements = {net_path: net}
+    for original in sorted(base.rglob("*")):
+        if original.is_symlink() or not original.is_file():
+            continue
+        rel = original.relative_to(base)
+        align = load_alignment(original)
+        if align is None or rel == net_path:
+            continue
+        # Retain compatible baseline members, including the Java 25 XAWT stub.
+        if align >= 16384 and original.name not in ("libjava.so", "libjvm.so"):
+            continue
+        candidate = freetype if original.name == "libfreetype.so" else jdk / rel
+        if not candidate.is_file():
+            raise ValueError(f"Missing rebuilt runtime member: {rel}")
+        dest = work / "native" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        command(strip, "--strip-unneeded", "-o", dest, candidate)
+        replacements[rel] = dest
+    for rel, path in replacements.items():
+        if (load_alignment(path) or 0) < 16384:
+            raise ValueError(f"Runtime member is not 16 KiB compatible: {rel}")
+    return replacements
+
+
+def package(runtime, replacements, output, additions=None):
+    pending = replacements.copy()
+    additions = additions or {}
     with tarfile.open(runtime, "r|xz") as src, tarfile.open(output, "w:xz", preset=3) as dest:
         for member in src:
-            if Path(member.name) == member_path and member.isfile():
-                member.size = so.stat().st_size
-                with so.open("rb") as stream:
+            rel = Path(member.name)
+            if rel in additions:
+                raise ValueError(f"New member already exists in runtime: {rel}")
+            if rel in replacements and member.isfile():
+                path = pending.pop(rel)
+                member.size = path.stat().st_size
+                with path.open("rb") as stream:
                     dest.addfile(member, stream)
-                count += 1
             else:
                 dest.addfile(member, src.extractfile(member) if member.isfile() else None)
-    if count != 1:
-        raise ValueError(f"Expected one {member_path}, replaced {count}")
+        for rel, path in additions.items():
+            member = tarfile.TarInfo(rel.as_posix())
+            member.size = path.stat().st_size
+            member.mode = 0o644
+            with path.open("rb") as stream:
+                dest.addfile(member, stream)
+    if pending:
+        raise ValueError(f"Archive is missing rebuilt members: {list(pending)}")
 
 
 def main():
@@ -156,12 +226,27 @@ def main():
     runtime = cache / f"jre{v}-android-arm64.tar.xz"
     fetch(f"https://codeload.github.com/openjdk/jdk{v}u/tar.gz/{pins['openjdk'][:12]}", source, pins["source_sha256"])
     fetch(f"https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre{v}/{runtime.name}", runtime, pins["aamc_sha256"])
+    freetype = cache / "freetype-2.10.0.tar.gz"
+    fetch("https://download.savannah.gnu.org/releases/freetype/freetype-2.10.0.tar.gz",
+          freetype, "955e17244e9b38adb0c98df66abb50467312e6bb70eac07e49ce6bd1a20e809a")
     with tempfile.TemporaryDirectory(dir=out, prefix=f".jdk{v}-") as temp:
         work = Path(temp)
         so, rel = build(v, work, source, runtime, Path(os.environ["ANDROID_NDK_HOME"]).resolve(),
                         Path(os.environ["JAVA_HOME"]).resolve() / "bin")
         result = work / runtime.name
-        package(runtime, so, rel, result)
+        command("bash", ROOT / "tools/build-platform.sh", v, work, source, freetype)
+        jdk = work / "openjdk/build/bamboo/jdk"
+        strip = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+        replacements = native_members(work / "base", jdk, work / "ft/lib/libfreetype.so", so, rel, work, strip)
+        additions = {Path("FREETYPE-LICENSE.txt"): work / "freetype/docs/FTL.TXT"}
+        if v == "8":
+            # libfontmanager.so depends on this soname, which the baseline omits.
+            font = work / "libfreetype.so"
+            command(strip, "--strip-unneeded", "-o", font, work / "ft/lib/libfreetype.so")
+            if (load_alignment(font) or 0) < 16384:
+                raise ValueError("Java 8 FreeType is not 16 KiB compatible")
+            additions[Path("lib/aarch64/libfreetype.so")] = font
+        package(runtime, replacements, result, additions)
         print(digest(result), result.name, flush=True)
         os.replace(result, out / result.name)
 

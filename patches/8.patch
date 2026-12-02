@@ -18,6 +18,20 @@
  
  #endif /* AF_INET6 */
  
+@@ -1301,6 +1305,13 @@
+     memset((char *)&ifr, 0, sizeof(ifr));
+     strncpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name) - 1);
+     if (ioctl(sock, SIOCGIFHWADDR, &ifr) < 0) {
++#ifdef __ANDROID__
++        /* Android may withhold the hardware address from an app. */
++        if (errno == EACCES || errno == EPERM) {
++            close(sock);
++            return -1;
++        }
++#endif
+         NET_ThrowByNameWithLastError
+             (env, JNU_JAVANETPKG "SocketException", "ioctl(SIOCGIFHWADDR) failed");
+         close(sock);
 --- a/net_util_md.c
 +++ b/net_util_md.c
 @@ -36,7 +36,7 @@
