@@ -1,0 +1,31 @@
+--- a/NetworkInterface.c
++++ b/NetworkInterface.c
+@@ -1252,6 +1252,9 @@
+ /*
+  * Enumerates and returns all IPv6 interfaces on Linux.
+  */
++#ifdef __ANDROID__
++#include "android_ip6_interfaces.h"
++#else
+ static netif *enumIPv6Interfaces(JNIEnv *env, int sock, netif *ifs) {
+     FILE *f;
+     char devname[21], addr6p[8][5];
+@@ -1289,6 +1292,7 @@
+     }
+     return ifs;
+ }
++#endif
+ 
+ /*
+  * Try to get the interface index.
+--- a/net_util_md.c
++++ b/net_util_md.c
+@@ -129,7 +129,7 @@
+      * Linux - check if any interface has an IPv6 address.
+      * Don't need to parse the line - we just need an indication.
+      */
+-#ifdef __linux__
++#if defined(__linux__) && !defined(__ANDROID__)
+     {
+         FILE *fP = fopen("/proc/net/if_inet6", "r");
+         char buf[255];

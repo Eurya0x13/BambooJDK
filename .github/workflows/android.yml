@@ -1,0 +1,39 @@
+name: Android runtimes
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [8, 17, 21, 25]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install Android NDK
+        run: |
+          ndk="$ANDROID_HOME/ndk/27.3.13750724"
+          if [[ ! -d "$ndk" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.3.13750724"
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Build runtime and record checksum
+        env:
+          MAJOR: ${{ matrix.java }}
+        run: |
+          python3 tools/build.py "$MAJOR"
+          cd dist
+          sha256sum "jre$MAJOR-android-arm64.tar.xz" > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jre${{ matrix.java }}-android-arm64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
