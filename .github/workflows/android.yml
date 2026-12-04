@@ -63,6 +63,11 @@ jobs:
           clang++ -std=gnu++98 -O2 -fsanitize=undefined -fno-sanitize-recover=undefined \
             -I "$source_dir/hotspot/src/cpu/aarch64/vm" tests/ImmediateCheck.cpp -o "$RUNNER_TEMP/immediate-check"
           "$RUNNER_TEMP/immediate-check"
+      - name: Check JPEG Huffman sign extension
+        if: matrix.arch == 'aarch64'
+        env:
+          MAJOR: ${{ matrix.java }}
+        run: python3 tests/jpeg_huffman.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: jre${{ matrix.java }}-android-${{ matrix.archive_arch }}

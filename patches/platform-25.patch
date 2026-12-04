@@ -437,3 +437,75 @@ index 8feb96a29482ba52ba663e5d9177b3d325595d86..28d1b87c09ec11272b1cf32431ea8911
              if (componentNames == null) {
                  componentNames = new String[numSlots];
              }
+diff --git a/src/java.desktop/share/native/libjavajpeg/jdhuff.c b/src/java.desktop/share/native/libjavajpeg/jdhuff.c
+--- a/src/java.desktop/share/native/libjavajpeg/jdhuff.c
++++ b/src/java.desktop/share/native/libjavajpeg/jdhuff.c
+@@ -444,7 +444,7 @@
+ 
+ #ifdef AVOID_TABLES
+ 
+-#define HUFF_EXTEND(x,s)  ((x) < (1<<((s)-1)) ? (x) + (((-1)<<(s)) + 1) : (x))
++#define HUFF_EXTEND(x,s)  ((x) < (1<<((s)-1)) ? (x) + (1 - (1 << (s))) : (x))
+ 
+ #else
+ 
+@@ -454,16 +454,13 @@
+   { 0, 0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080,
+     0x0100, 0x0200, 0x0400, 0x0800, 0x1000, 0x2000, 0x4000 };
+ 
+-static const int extend_offset[16] = /* entry n is (-1 << n) + 1 */
+-  { 0,
+-    (int)(((unsigned)(~0)<<1)  + 1), (int)(((unsigned)(~0)<<2)  + 1),
+-    (int)(((unsigned)(~0)<<3)  + 1), (int)(((unsigned)(~0)<<4)  + 1),
+-    (int)(((unsigned)(~0)<<5)  + 1), (int)(((unsigned)(~0)<<6)  + 1),
+-    (int)(((unsigned)(~0)<<7)  + 1), (int)(((unsigned)(~0)<<8)  + 1),
+-    (int)(((unsigned)(~0)<<9)  + 1), (int)(((unsigned)(~0)<<10) + 1),
+-    (int)(((unsigned)(~0)<<11) + 1), (int)(((unsigned)(~0)<<12) + 1),
+-    (int)(((unsigned)(~0)<<13) + 1), (int)(((unsigned)(~0)<<14) + 1),
+-    (int)(((unsigned)(~0)<<15) + 1) };
++static const int extend_offset[16] = {
++    0,
++    1 - (1 << 1), 1 - (1 << 2), 1 - (1 << 3), 1 - (1 << 4),
++    1 - (1 << 5), 1 - (1 << 6), 1 - (1 << 7), 1 - (1 << 8),
++    1 - (1 << 9), 1 - (1 << 10), 1 - (1 << 11), 1 - (1 << 12),
++    1 - (1 << 13), 1 - (1 << 14), 1 - (1 << 15)
++  };
+ 
+ #endif /* AVOID_TABLES */
+ 
+diff --git a/src/java.desktop/share/native/libjavajpeg/jdphuff.c b/src/java.desktop/share/native/libjavajpeg/jdphuff.c
+--- a/src/java.desktop/share/native/libjavajpeg/jdphuff.c
++++ b/src/java.desktop/share/native/libjavajpeg/jdphuff.c
+@@ -204,7 +204,7 @@
+ 
+ #ifdef AVOID_TABLES
+ 
+-#define HUFF_EXTEND(x,s)  ((x) < (1<<((s)-1)) ? (x) + (((-1)<<(s)) + 1) : (x))
++#define HUFF_EXTEND(x,s)  ((x) < (1<<((s)-1)) ? (x) + (1 - (1 << (s))) : (x))
+ 
+ #else
+ 
+@@ -214,16 +214,13 @@
+   { 0, 0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080,
+     0x0100, 0x0200, 0x0400, 0x0800, 0x1000, 0x2000, 0x4000 };
+ 
+-static const int extend_offset[16] = /* entry n is (-1 << n) + 1 */
+-  { 0,
+-    (int)(((unsigned)(~0)<<1)  + 1), (int)(((unsigned)(~0)<<2)  + 1),
+-    (int)(((unsigned)(~0)<<3)  + 1), (int)(((unsigned)(~0)<<4)  + 1),
+-    (int)(((unsigned)(~0)<<5)  + 1), (int)(((unsigned)(~0)<<6)  + 1),
+-    (int)(((unsigned)(~0)<<7)  + 1), (int)(((unsigned)(~0)<<8)  + 1),
+-    (int)(((unsigned)(~0)<<9)  + 1), (int)(((unsigned)(~0)<<10) + 1),
+-    (int)(((unsigned)(~0)<<11) + 1), (int)(((unsigned)(~0)<<12) + 1),
+-    (int)(((unsigned)(~0)<<13) + 1), (int)(((unsigned)(~0)<<14) + 1),
+-    (int)(((unsigned)(~0)<<15) + 1) };
++static const int extend_offset[16] = {
++    0,
++    1 - (1 << 1), 1 - (1 << 2), 1 - (1 << 3), 1 - (1 << 4),
++    1 - (1 << 5), 1 - (1 << 6), 1 - (1 << 7), 1 - (1 << 8),
++    1 - (1 << 9), 1 - (1 << 10), 1 - (1 << 11), 1 - (1 << 12),
++    1 - (1 << 13), 1 - (1 << 14), 1 - (1 << 15)
++  };
+ 
+ #endif /* AVOID_TABLES */
+ 
