@@ -84,7 +84,7 @@ def build(major, arch, work, source, runtime, ndk, java):
     platform_net = {
         "8": ["jdk/src/solaris/native/java/net/Inet6AddressImpl.c",
               "jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c",
-              "jdk/src/share/native/common/jni_util.h"],
+              "jdk/src/share/native/common/jni_util.h", "jdk/src/share/native/java/net/net_util.c"],
         "17": ["src/java.base/unix/native/libnet/DefaultProxySelector.c"],
         "21": ["src/java.base/unix/native/libnet/DefaultProxySelector.c"],
     }

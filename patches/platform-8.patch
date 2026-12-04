@@ -1965,3 +1965,16 @@ diff --git a/jdk/src/share/back/eventFilter.c b/jdk/src/share/back/eventFilter.c
                    /* The name isn't in the SDE; try the sourceName in the ref
                     * type
                     */
+diff --git a/jdk/src/share/native/java/net/net_util.c b/jdk/src/share/native/java/net/net_util.c
+--- a/jdk/src/share/native/java/net/net_util.c
++++ b/jdk/src/share/native/java/net/net_util.c
+@@ -230,7 +230,8 @@
+             iaObj = (*env)->NewObject(env, ia6_class, ia6_ctrID);
+             CHECK_NULL_RETURN(iaObj, NULL);
+             ret = setInet6Address_ipaddress(env, iaObj, (char *)&(him6->sin6_addr));
+-            CHECK_NULL_RETURN(ret, NULL);
++            if (ret == JNI_FALSE)
++                return NULL;
+             setInetAddress_family(env, iaObj, IPv6);
+             JNU_CHECK_EXCEPTION_RETURN(env, NULL);
+             scope = getScopeID(him);
