@@ -39,8 +39,9 @@ page_flags="-Wl,-z,max-page-size=16384"
     CC="$cc" AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" LDFLAGS="$page_flags" \
         ./configure --host="$arch-linux-android" --prefix="$work/ft" --disable-static \
         --without-zlib --without-bzip2 --without-png --without-harfbuzz
-    make -j"$jobs"
-    make install
+    # FreeType uses long long; C99 makes that type standard on Clang.
+    make -j"$jobs" ANSIFLAGS='-pedantic -std=c99'
+    make ANSIFLAGS='-pedantic -std=c99' install
 )
 cd "$src"
 common=(--openjdk-target="$arch-linux-android" --with-boot-jdk="$boot" --with-conf-name=bamboo
