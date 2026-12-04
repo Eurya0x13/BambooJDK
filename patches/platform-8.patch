@@ -2814,3 +2814,23 @@ diff --git a/make/common/NativeCompilation.gmk b/make/common/NativeCompilation.g
    else
      ifeq (C++,$$($1_LANG))
        $1_LD:=$(LDCXX)
+diff --git a/hotspot/src/cpu/aarch64/vm/c1_LIRAssembler_aarch64.cpp b/hotspot/src/cpu/aarch64/vm/c1_LIRAssembler_aarch64.cpp
+--- a/hotspot/src/cpu/aarch64/vm/c1_LIRAssembler_aarch64.cpp
++++ b/hotspot/src/cpu/aarch64/vm/c1_LIRAssembler_aarch64.cpp
+@@ -2332,14 +2332,14 @@
+     if (!(flags & LIR_OpArrayCopy::LIR_OpArrayCopy::dst_objarray)) {
+       __ load_klass(tmp, dst);
+       __ ldrw(rscratch1, Address(tmp, in_bytes(Klass::layout_helper_offset())));
+-      __ cmpw(rscratch1, Klass::_lh_neutral_value);
++      __ cmpw(rscratch1, static_cast<int>(Klass::_lh_neutral_value));
+       __ br(Assembler::GE, *stub->entry());
+     }
+ 
+     if (!(flags & LIR_OpArrayCopy::LIR_OpArrayCopy::src_objarray)) {
+       __ load_klass(tmp, src);
+       __ ldrw(rscratch1, Address(tmp, in_bytes(Klass::layout_helper_offset())));
+-      __ cmpw(rscratch1, Klass::_lh_neutral_value);
++      __ cmpw(rscratch1, static_cast<int>(Klass::_lh_neutral_value));
+       __ br(Assembler::GE, *stub->entry());
+     }
+   }
