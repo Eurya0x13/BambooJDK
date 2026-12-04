@@ -2505,3 +2505,15 @@ diff --git a/jdk/src/share/back/util.c b/jdk/src/share/back/util.c
          case JVMTI_ERROR_NONE:
              return JDWP_ERROR(NONE);
          case AGENT_ERROR_INVALID_THREAD:
+diff --git a/jdk/src/share/bin/parse_manifest.c b/jdk/src/share/bin/parse_manifest.c
+--- a/jdk/src/share/bin/parse_manifest.c
++++ b/jdk/src/share/bin/parse_manifest.c
+@@ -232,7 +232,7 @@
+     Byte *p;
+     jlong base_offset;
+     jlong offset;
+-    char buffer[MINREAD];
++    Byte buffer[MINREAD];
+     p = buffer;
+     /*
+      * Read the END Header, which is the starting point for ZIP files.
