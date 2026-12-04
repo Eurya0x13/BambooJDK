@@ -2903,3 +2903,24 @@ diff --git a/jdk/src/share/native/sun/awt/medialib/mlib_c_ImageCopy.c b/jdk/src/
            pdst_row[0] = psrc_row[0];
          ps = (mlib_u64 *) (psrc_row + j - 1);
          src1 = ps[0];
+diff --git a/jdk/src/share/native/sun/font/layout/LookupProcessor.cpp b/jdk/src/share/native/sun/font/layout/LookupProcessor.cpp
+--- a/jdk/src/share/native/sun/font/layout/LookupProcessor.cpp
++++ b/jdk/src/share/native/sun/font/layout/LookupProcessor.cpp
+@@ -210,7 +210,7 @@
+       requiredFeatureIndex = SWAPW(langSysTable->reqFeatureIndex);
+     }
+ 
+-    lookupSelectArray = LE_NEW_ARRAY(FeatureMask, lookupListCount);
++    lookupSelectArray = LE_NEW_ARRAY(FeatureMask, static_cast<size_t>(lookupListCount));
+     if (lookupSelectArray == NULL) {
+         success = LE_MEMORY_ALLOCATION_ERROR;
+         return;
+@@ -259,7 +259,7 @@
+       featureReferences += SWAPW(requiredFeatureTable->lookupCount);
+     }
+ 
+-    lookupOrderArray = LE_NEW_ARRAY(le_uint16, featureReferences);
++    lookupOrderArray = LE_NEW_ARRAY(le_uint16, static_cast<size_t>(featureReferences));
+     if (lookupOrderArray == NULL) {
+         success = LE_MEMORY_ALLOCATION_ERROR;
+         return;
