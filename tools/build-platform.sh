@@ -55,7 +55,8 @@ if [[ $major == 8 ]]; then
     legacy="$work/tool8"
     legacy_arch=$arch
     if [[ $arch == aarch64 ]]; then legacy_arch=arm64; fi
-    "${ANDROID_NDK8_HOME:?set ANDROID_NDK8_HOME to NDK r10e}/build/tools/make-standalone-toolchain.sh" \
+    legacy_ndk=${ANDROID_NDK8_HOME:?set ANDROID_NDK8_HOME to NDK r10e}
+    ANDROID_NDK_ROOT="$legacy_ndk" "$legacy_ndk/build/tools/make-standalone-toolchain.sh" \
         --arch="$legacy_arch" --platform=android-21 --install-dir="$legacy"
     cat > "$legacy/devkit.info" <<DEVKIT
 DEVKIT_NAME="Android $arch"
