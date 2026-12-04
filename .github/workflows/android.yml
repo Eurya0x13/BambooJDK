@@ -19,13 +19,13 @@ jobs:
             archive_arch: x86_64
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
       - name: Select bootstrap JDK
         run: echo "BOOT_JDK=$JAVA_HOME" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
