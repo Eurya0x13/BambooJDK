@@ -361,6 +361,15 @@ index 4469e7d269301e65984bd4925ed1fef2f8387e83..d86175a8cf341987ca9a666cb82c5491
  }
  
  bool os::Linux::libnuma_init() {
+@@ -4565,7 +4615,7 @@
+   check_pax();
+ 
+   // Check the availability of MADV_POPULATE_WRITE.
+-  FLAG_SET_DEFAULT(UseMadvPopulateWrite, (::madvise(nullptr, 0, MADV_POPULATE_WRITE) == 0));
++  FLAG_SET_DEFAULT(UseMadvPopulateWrite, (::madvise(align_down(&dummy, page_size), 0, MADV_POPULATE_WRITE) == 0));
+ 
+   os::Posix::init();
+ }
 @@ -5277,7 +5327,46 @@ bool os::is_thread_cpu_time_supported() {
  // Linux doesn't yet have a (official) notion of processor sets,
  // so just return the system wide load average.
