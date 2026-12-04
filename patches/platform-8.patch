@@ -496,6 +496,15 @@ diff --git a/jdk/make/lib/Awt2dLibraries.gmk b/jdk/make/lib/Awt2dLibraries.gmk
  
      ifeq ($(OPENJDK_TARGET_OS), linux)
        # To match old build, add this to LDFLAGS instead of suffix.
+@@ -674,7 +677,7 @@
+     OPTIMIZATION := HIGHEST, \
+     CFLAGS := $(filter-out -xc99=%none, $(CFLAGS_JDKLIB)) \
+         -DCMS_DONT_USE_FAST_FLOOR \
+-        $(SHARED_LIBRARY_FLAGS) \
++        $(if $(and $(filter clang,$(TOOLCHAIN_TYPE)),$(filter linux,$(OPENJDK_TARGET_OS))),,$(SHARED_LIBRARY_FLAGS)) \
+         -I$(JDK_TOPDIR)/src/share/native/sun/java2d \
+         -I$(JDK_TOPDIR)/src/share/native/sun/awt/debug, \
+     CFLAGS_solaris := -xc99=no_lib, \
 @@ -792,15 +795,29 @@
          -I$(JDK_TOPDIR)/src/$(OPENJDK_TARGET_OS_API_DIR)/native/sun/jdga \
          $(foreach dir, $(LIBAWT_HEADLESS_DIRS), -I$(dir))
