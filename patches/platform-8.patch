@@ -1003,7 +1003,20 @@ diff --git a/hotspot/make/linux/makefiles/vm.make b/hotspot/make/linux/makefiles
  
  # Large File Support
  ifneq ($(LP64), 1)
-@@ -288,7 +291,11 @@
+@@ -123,7 +126,12 @@
+ 
+ # Extra flags from gnumake's invocation or environment
+ CFLAGS += $(EXTRA_CFLAGS)
++ifeq ($(USE_CLANG), true)
++# The VM is linked with the C driver and selects its C++ runtime via LIBS_VM.
++LFLAGS += $(EXTRA_CFLAGS) $(filter-out -static-libstdc++,$(EXTRA_LDFLAGS))
++else
+ LFLAGS += $(EXTRA_CFLAGS) $(EXTRA_LDFLAGS)
++endif
+ ASFLAGS += $(EXTRA_ASFLAGS)
+ 
+ # Don't set excutable bit on stack segment
+@@ -288,7 +296,11 @@
      LFLAGS_VM              += $(STATIC_LIBGCC)
      LIBS_VM                += $(STATIC_STDCXX)
    else
