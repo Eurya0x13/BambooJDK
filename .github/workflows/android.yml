@@ -103,7 +103,7 @@ jobs:
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/ifaddrs.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: jre${{ matrix.java }}-android-${{ matrix.archive_arch }}
           path: dist/
