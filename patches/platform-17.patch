@@ -940,3 +940,24 @@ diff --git a/src/hotspot/share/compiler/compilerDefinitions.cpp b/src/hotspot/sh
    }
  }
  
+diff --git a/src/java.security.jgss/share/native/libj2gss/gssapi.h b/src/java.security.jgss/share/native/libj2gss/gssapi.h
+--- a/src/java.security.jgss/share/native/libj2gss/gssapi.h
++++ b/src/java.security.jgss/share/native/libj2gss/gssapi.h
+@@ -45,7 +45,7 @@
+ 
+ // Condition was copied from
+ // Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/gssapi/gssapi.h
+-#if TARGET_OS_MAC && (defined(__ppc__) || defined(__ppc64__) || defined(__i386__) || defined(__x86_64__))
++#if defined(TARGET_OS_MAC) && TARGET_OS_MAC && (defined(__ppc__) || defined(__ppc64__) || defined(__i386__) || defined(__x86_64__))
+ #    pragma pack(push,2)
+ #endif
+ 
+@@ -697,7 +697,7 @@
+         gss_name_t *            /* output_name */
+ );
+ 
+-#if TARGET_OS_MAC && (defined(__ppc__) || defined(__ppc64__) || defined(__i386__) || defined(__x86_64__))
++#if defined(TARGET_OS_MAC) && TARGET_OS_MAC && (defined(__ppc__) || defined(__ppc64__) || defined(__i386__) || defined(__x86_64__))
+ #    pragma pack(pop)
+ #endif
+ 

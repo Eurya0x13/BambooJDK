@@ -2073,3 +2073,24 @@ diff --git a/jdk/src/share/native/sun/awt/medialib/awt_ImagingLib.c b/jdk/src/sh
          printMedialibError(status);
          retStatus = 0;
      }
+diff --git a/jdk/src/share/native/sun/security/jgss/wrapper/gssapi.h b/jdk/src/share/native/sun/security/jgss/wrapper/gssapi.h
+--- a/jdk/src/share/native/sun/security/jgss/wrapper/gssapi.h
++++ b/jdk/src/share/native/sun/security/jgss/wrapper/gssapi.h
+@@ -43,7 +43,7 @@
+ extern "C" {
+ #endif /* __cplusplus */
+ 
+-#if TARGET_OS_MAC
++#if defined(TARGET_OS_MAC) && TARGET_OS_MAC
+ #    pragma pack(push,2)
+ #endif
+ 
+@@ -695,7 +695,7 @@
+         gss_name_t *            /* output_name */
+ );
+ 
+-#if TARGET_OS_MAC
++#if defined(TARGET_OS_MAC) && TARGET_OS_MAC
+ #    pragma pack(pop)
+ #endif
+ 
