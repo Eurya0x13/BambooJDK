@@ -1100,3 +1100,15 @@ diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.c
    }
  }
  
+diff --git a/make/modules/java.base/Lib.gmk b/make/modules/java.base/Lib.gmk
+--- a/make/modules/java.base/Lib.gmk
++++ b/make/modules/java.base/Lib.gmk
+@@ -212,7 +212,7 @@
+     CXXFLAGS := $(CXXFLAGS_JDKLIB), \
+     LDFLAGS := $(LDFLAGS_JDKLIB), \
+     LDFLAGS_linux := -Wl$(COMMA)--no-as-needed, \
+-    LIBS := $(LIBCXX), \
++    LIBS := $(if $(filter clang,$(TOOLCHAIN_TYPE)),$(filter-out -static-libstdc++,$(LIBCXX)),$(LIBCXX)), \
+     LIBS_linux := -lc -lm -ldl, \
+ ))
+ 

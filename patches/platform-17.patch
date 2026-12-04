@@ -1211,3 +1211,15 @@ diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.c
  
      // execve failed
      ::_exit(-1);
+diff --git a/make/modules/jdk.incubator.foreign/Lib.gmk b/make/modules/jdk.incubator.foreign/Lib.gmk
+--- a/make/modules/jdk.incubator.foreign/Lib.gmk
++++ b/make/modules/jdk.incubator.foreign/Lib.gmk
+@@ -32,7 +32,7 @@
+       CFLAGS := $(CFLAGS_JDKLIB), \
+       CXXFLAGS := $(CXXFLAGS_JDKLIB), \
+       LDFLAGS := $(LDFLAGS_JDKLIB) -Wl$(COMMA)--no-as-needed, \
+-      LIBS := $(LIBCXX) -lc -lm -ldl, \
++      LIBS := $(if $(filter clang,$(TOOLCHAIN_TYPE)),$(filter-out -static-libstdc++,$(LIBCXX)),$(LIBCXX)) -lc -lm -ldl, \
+   ))
+ 
+ else ifeq ($(call isTargetOs, windows), false)
