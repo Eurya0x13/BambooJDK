@@ -1928,3 +1928,15 @@ diff --git a/jdk/src/share/native/common/jni_util.h b/jdk/src/share/native/commo
  
  void* getProcessHandle();
  
+diff --git a/jdk/src/share/bin/java.c b/jdk/src/share/bin/java.c
+--- a/jdk/src/share/bin/java.c
++++ b/jdk/src/share/bin/java.c
+@@ -145,7 +145,7 @@
+ static int knownVMsCount = 0;
+ static int knownVMsLimit = 0;
+ 
+-static void GrowKnownVMs();
++static void GrowKnownVMs(int minimum);
+ static int  KnownVMIndex(const char* name);
+ static void FreeKnownVMs();
+ static jboolean IsWildCardEnabled();
