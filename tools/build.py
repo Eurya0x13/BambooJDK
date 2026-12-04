@@ -179,7 +179,8 @@ def native_members(major, arch, base, jdk, freetype, net, net_path, work, strip,
         if symbols(ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm", simd) != symbols(ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm", base / "lib/libsimdsort.so"):
             raise ValueError("Java 25 SIMD stub exports changed")
         replacements[Path("lib/libsimdsort.so")] = simd
-    rebuilt = {"libjava.so", "libjvm.so"}
+    # These libraries contain platform fixes even if a baseline is already aligned.
+    rebuilt = {"libjava.so", "libjvm.so", "libawt.so"}
     if major == "25":
         rebuilt.add("libfontmanager.so")
     for original in sorted(base.rglob("*")):

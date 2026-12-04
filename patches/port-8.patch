@@ -65762,7 +65762,6 @@ index 94f0228191bf43c0e6735d2dbc78dfdb9b2ca9cd..77439ce61589422ef56d72d1a4cc969b
      return awt_numScreens;
  #endif /* !HEADLESS */
 diff --git a/jdk/src/solaris/native/sun/awt/awt_LoadLibrary.c b/jdk/src/solaris/native/sun/awt/awt_LoadLibrary.c
-index 594830271311d8082860288831c88a0564a00823..0cd0b3e5326700675e52ed2f35e119cf803f756c 100644
 --- a/jdk/src/solaris/native/sun/awt/awt_LoadLibrary.c
 +++ b/jdk/src/solaris/native/sun/awt/awt_LoadLibrary.c
 @@ -30,6 +30,8 @@
@@ -65774,49 +65773,87 @@ index 594830271311d8082860288831c88a0564a00823..0cd0b3e5326700675e52ed2f35e119cf
  #include "gdefs.h"
  
  #include <sys/param.h>
-@@ -93,6 +95,29 @@ JNIEXPORT jboolean JNICALL AWTIsHeadless() {
+@@ -93,13 +95,43 @@
    #define DEFAULT_PATH XAWT_PATH
    #define HEADLESS_PATH "/libawt_headless.so"
  #endif
-+static bool read_so_path_from_maps(const char* so_name, char* buf) {
-+  FILE *fp = fopen("/proc/self/maps", "r");
++static bool read_so_path_from_maps(const char* so_name, char* buf, size_t buflen) {
++    FILE *fp = fopen("/proc/self/maps", "r");
++    char line[MAXPATHLEN + 512];
++    bool found = false;
 +
-+  if (!fp) {
-+    return false;
-+  }
-+
-+  char maps_buffer[2048];
-+  while (fgets(maps_buffer, 2048, fp) != NULL) {
-+    if (strstr(maps_buffer, so_name) == NULL) {
-+      continue;
++    if (fp == NULL) {
++        return false;
 +    }
-+
-+    char *so_path = strchr(maps_buffer, '/');
-+    so_path[strlen(so_path) - 1] = '\0'; // Cut trailing \n
-+      strcpy(buf,so_path);
++    while (fgets(line, sizeof(line), fp) != NULL) {
++        char *so_path;
++        size_t len;
++        if (strchr(line, '\n') == NULL && !feof(fp)) {
++            int ch;
++            while ((ch = fgetc(fp)) != '\n' && ch != EOF) { }
++            continue;
++        }
++        if (strstr(line, so_name) == NULL || (so_path = strchr(line, '/')) == NULL) {
++            continue;
++        }
++        len = strcspn(so_path, "\r\n");
++        if (len == 0 || len >= buflen) {
++            continue;
++        }
++        memcpy(buf, so_path, len);
++        buf[len] = '\0';
++        found = true;
++        break;
++    }
 +    fclose(fp);
-+    return true;
-+  }
-+
-+  fclose(fp);
-+  return false;
++    return found;
 +}
  
  jint
  AWT_OnLoad(JavaVM *vm, void *reserved)
-@@ -117,7 +142,11 @@ AWT_OnLoad(JavaVM *vm, void *reserved)
+ {
+     Dl_info dlinfo;
+     char buf[MAXPATHLEN];
+-    int32_t len;
+     char *p, *tk;
+     JNI_OnLoad_type *JNI_OnLoad_ptr;
+     struct utsname name;
+@@ -116,10 +148,20 @@
+     jvm = vm;
  
      /* Get address of this library and the directory containing it. */
-     dladdr((void *)AWT_OnLoad, &dlinfo);
+-    dladdr((void *)AWT_OnLoad, &dlinfo);
 -    realpath((char *)dlinfo.dli_fname, buf);
-+     if (strrchr(dlinfo.dli_fname, '/') != NULL) {
-+        realpath((char *)dlinfo.dli_fname, buf);
-+     }else{
-+         read_so_path_from_maps(dlinfo.dli_fname,buf);
-+     }
-     len = strlen(buf);
+-    len = strlen(buf);
++    if (dladdr((void *)AWT_OnLoad, &dlinfo) == 0 || dlinfo.dli_fname == NULL) {
++        return JNI_ERR;
++    }
++    if (strchr(dlinfo.dli_fname, '/') != NULL) {
++        if (realpath(dlinfo.dli_fname, buf) == NULL) {
++            return JNI_ERR;
++        }
++    } else if (!read_so_path_from_maps(dlinfo.dli_fname, buf, sizeof(buf))) {
++        return JNI_ERR;
++    }
      p = strrchr(buf, '/');
++    if (p == NULL) {
++        return JNI_ERR;
++    }
  
+     /*
+      * The code below is responsible for:
+@@ -153,7 +195,10 @@
+ #endif
+ 
+     /* Calculate library name to load */
+-    strncpy(p, tk, MAXPATHLEN-len-1);
++    if (snprintf(p, sizeof(buf) - (size_t)(p - buf), "%s", tk) >=
++        (int)(sizeof(buf) - (size_t)(p - buf))) {
++        return JNI_ERR;
++    }
+ 
+     if (fmProp) {
+         (*env)->DeleteLocalRef(env, fmProp);
 diff --git a/jdk/src/solaris/native/sun/awt/awt_Robot.c b/jdk/src/solaris/native/sun/awt/awt_Robot.c
 index 35ff9478ad132b6258efc06199c0bffe0cfe43f7..b4ff620e152f2a9b28418214ad4d5b89a189c30d 100644
 --- a/jdk/src/solaris/native/sun/awt/awt_Robot.c

@@ -2085,7 +2085,6 @@ index 90c0a52d7e815444f5b376e41bf580632114877e..ce25fb940f2ada008dd89398e0616018
      if (err == -1) {
          throwUnixException(env, errno);
 diff --git a/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c b/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
-index b2dedca351c5fc9b6b56cc208fa1396e14df4766..c01ccfb8d20ce91105568aad95196b82be4c4e1d 100644
 --- a/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
 +++ b/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
 @@ -30,6 +30,7 @@
@@ -2096,50 +2095,87 @@ index b2dedca351c5fc9b6b56cc208fa1396e14df4766..c01ccfb8d20ce91105568aad95196b82
  #include "gdefs.h"
  
  #include <sys/param.h>
-@@ -98,6 +99,30 @@ JNIEXPORT jboolean JNICALL AWTIsHeadless() {
+@@ -98,12 +99,43 @@
    #define HEADLESS_PATH "/libawt_headless.so"
  #endif
  
-+static bool read_so_path_from_maps(const char* so_name, char* buf) {
-+  FILE *fp = fopen("/proc/self/maps", "r");
++static bool read_so_path_from_maps(const char* so_name, char* buf, size_t buflen) {
++    FILE *fp = fopen("/proc/self/maps", "r");
++    char line[MAXPATHLEN + 512];
++    bool found = false;
 +
-+  if (!fp) {
-+    return false;
-+  }
-+
-+  char maps_buffer[2048];
-+  while (fgets(maps_buffer, 2048, fp) != NULL) {
-+    if (strstr(maps_buffer, so_name) == NULL) {
-+      continue;
++    if (fp == NULL) {
++        return false;
 +    }
-+
-+    char *so_path = strchr(maps_buffer, '/');
-+    so_path[strlen(so_path) - 1] = '\0'; // Cut trailing \n
-+      strcpy(buf,so_path);
++    while (fgets(line, sizeof(line), fp) != NULL) {
++        char *so_path;
++        size_t len;
++        if (strchr(line, '\n') == NULL && !feof(fp)) {
++            int ch;
++            while ((ch = fgetc(fp)) != '\n' && ch != EOF) { }
++            continue;
++        }
++        if (strstr(line, so_name) == NULL || (so_path = strchr(line, '/')) == NULL) {
++            continue;
++        }
++        len = strcspn(so_path, "\r\n");
++        if (len == 0 || len >= buflen) {
++            continue;
++        }
++        memcpy(buf, so_path, len);
++        buf[len] = '\0';
++        found = true;
++        break;
++    }
 +    fclose(fp);
-+    return true;
-+  }
-+
-+  fclose(fp);
-+  return false;
++    return found;
 +}
 +
  jint
  AWT_OnLoad(JavaVM *vm, void *reserved)
  {
-@@ -119,7 +144,11 @@ AWT_OnLoad(JavaVM *vm, void *reserved)
+     Dl_info dlinfo;
+     char buf[MAXPATHLEN];
+-    int32_t len;
+     char *p, *tk;
+     JNI_OnLoad_type *JNI_OnLoad_ptr;
+     struct utsname name;
+@@ -118,10 +150,20 @@
+     jvm = vm;
  #ifndef STATIC_BUILD
      /* Get address of this library and the directory containing it. */
-     dladdr((void *)AWT_OnLoad, &dlinfo);
+-    dladdr((void *)AWT_OnLoad, &dlinfo);
 -    realpath((char *)dlinfo.dli_fname, buf);
-+    if (strrchr(dlinfo.dli_fname, '/') != NULL) {
-+        realpath((char *)dlinfo.dli_fname, buf);
-+    }else{
-+        read_so_path_from_maps(dlinfo.dli_fname,buf);
+-    len = strlen(buf);
++    if (dladdr((void *)AWT_OnLoad, &dlinfo) == 0 || dlinfo.dli_fname == NULL) {
++        return JNI_ERR;
 +    }
-     len = strlen(buf);
++    if (strchr(dlinfo.dli_fname, '/') != NULL) {
++        if (realpath(dlinfo.dli_fname, buf) == NULL) {
++            return JNI_ERR;
++        }
++    } else if (!read_so_path_from_maps(dlinfo.dli_fname, buf, sizeof(buf))) {
++        return JNI_ERR;
++    }
      p = strrchr(buf, '/');
++    if (p == NULL) {
++        return JNI_ERR;
++    }
  #endif
+     /*
+      * The code below is responsible for
+@@ -142,7 +184,10 @@
+ 
+ #ifndef STATIC_BUILD
+     /* Calculate library name to load */
+-    strncpy(p, tk, MAXPATHLEN-len-1);
++    if (snprintf(p, sizeof(buf) - (size_t)(p - buf), "%s", tk) >=
++        (int)(sizeof(buf) - (size_t)(p - buf))) {
++        return JNI_ERR;
++    }
+ #endif
+ 
+ #ifndef STATIC_BUILD
 diff --git a/src/java.instrument/unix/native/libinstrument/EncodingSupport_md.c b/src/java.instrument/unix/native/libinstrument/EncodingSupport_md.c
 index 490eea9a5ac331fd5ed20738c93db15e55fb4ae5..27ee1c23e45353de90a44e0b731fae12fb6f9cf9 100644
 --- a/src/java.instrument/unix/native/libinstrument/EncodingSupport_md.c
