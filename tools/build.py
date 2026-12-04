@@ -79,6 +79,18 @@ def build(major, arch, work, source, runtime, ndk, java):
     source_dirs, include_dirs = layout(major)
     src = work / "src"
     extract_sources(source, src, source_dirs + include_dirs)
+    # Apply these platform patches directly to the pristine libnet sources.
+    # The full JDK build applies the same files in its separate source tree.
+    platform_net = {
+        "8": ["jdk/src/solaris/native/java/net/Inet6AddressImpl.c",
+              "jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c"],
+        "17": ["src/java.base/unix/native/libnet/DefaultProxySelector.c"],
+        "21": ["src/java.base/unix/native/libnet/DefaultProxySelector.c"],
+    }
+    if major in platform_net:
+        command("git", "init", "-q", src)
+        command("git", "-C", src, "apply", *["--include=" + path for path in platform_net[major]],
+                ROOT / "patches" / ("platform-" + major + ".patch"))
     base = work / "base"
     with tarfile.open(runtime, "r:xz") as tar:
         tar.extractall(base, filter="data")

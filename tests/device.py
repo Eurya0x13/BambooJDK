@@ -70,7 +70,7 @@ def main():
         classes = Path(tmp) / "classes"
         classes.mkdir()
         sources = ["AndroidCheck", "NetworkCheck", "NioInterruptCheck", "DirectoryCheck", "FontCheck", "DnsCheck", "JpegCheck",
-                   "Inet6InjectedCheck", "AwtLoadFailureCheck", "DirectoryErrorCheck", "OpenFilesCheck"]
+                   "Inet6InjectedCheck", "AwtLoadFailureCheck", "DirectoryErrorCheck", "OpenFilesCheck", "ProxyCheck"]
         subprocess.run([java/"javac", "--release", "8", "-d", classes,
                         *[ROOT/"tests"/(name+".java") for name in sources]], check=True)
         jar = Path(tmp) / "test.jar"
@@ -78,6 +78,7 @@ def main():
         shim = Path(tmp) / "libreachability-test.so"
         awt_shim = Path(tmp) / "libawt-load-test.so"
         directory_shim = Path(tmp) / "libdirectory-read-test.so"
+        proxy_mock = Path(tmp) / "libgio-2.0.so"
         subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384",
                         ROOT/"tests/awt_load_shim.c", "-ldl", "-o", awt_shim], check=True)
         if "8" in args.majors:
@@ -85,6 +86,9 @@ def main():
                             ROOT/"tests/reachability_shim.c", "-ldl", "-o", shim], check=True)
             subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384",
                             ROOT/"tests/directory_read_shim.c", "-ldl", "-o", directory_shim], check=True)
+        if any(v in args.majors for v in ("8", "17", "21")):
+            subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384",
+                            "-Wl,-soname,libgio-2.0.so", ROOT/"tests/mock_gio.c", "-o", proxy_mock], check=True)
         stage = read(app("mktemp", "-d", "cache/bamboojdk.XXXXXXXX"))
         stage = read(app("realpath",stage))
         try:
@@ -94,6 +98,8 @@ def main():
             files = [jar, clock, awt_shim]
             if "8" in args.majors:
                 files.extend((shim, directory_shim))
+            if any(v in args.majors for v in ("8", "17", "21")):
+                files.append(proxy_mock)
             if args.processor:
                 files.append(args.processor)
                 processor = stage + "/" + args.processor.name
@@ -147,6 +153,13 @@ def main():
                     if ("TEST injected directory EIO" not in result or
                             "directory read error propagated" not in result):
                         raise RuntimeError("Directory error probe did not complete: "+result)
+                    print(result, flush=True)
+                if v in ("8", "17", "21"):
+                    result = read(app("env", "LD_LIBRARY_PATH="+stage+":"+libs,
+                                      "timeout", "35", *prefix, processor, home, libs,
+                                      stage, jar_dest, "ProxyCheck"))
+                    if "TEST mock proxy lookup" not in result or "native proxy lookup" not in result:
+                        raise RuntimeError("Native proxy probe did not complete: "+result)
                     print(result, flush=True)
                 result = read(app("env", "LD_LIBRARY_PATH="+libs,
                                   "LD_PRELOAD="+stage+"/"+awt_shim.name,

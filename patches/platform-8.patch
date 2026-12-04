@@ -1853,3 +1853,66 @@ diff --git a/jdk/src/share/native/sun/font/sunFont.c b/jdk/src/share/native/sun/
                  if (ginfo->cellInfo != NULL &&
                      ginfo->managed == MANAGED_GLYPH) {
                      // invalidate this glyph's accelerated cache cell
+diff --git a/jdk/src/solaris/native/java/net/Inet6AddressImpl.c b/jdk/src/solaris/native/java/net/Inet6AddressImpl.c
+--- a/jdk/src/solaris/native/java/net/Inet6AddressImpl.c
++++ b/jdk/src/solaris/native/java/net/Inet6AddressImpl.c
+@@ -787,7 +787,7 @@
+                              &optlen) <0) {
+             connect_rv = errno;
+           }
+-          if (connect_rv == 0 || ECONNREFUSED) {
++          if (connect_rv == 0 || connect_rv == ECONNREFUSED) {
+             close(fd);
+             return JNI_TRUE;
+           }
+diff --git a/jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c b/jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c
+--- a/jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c
++++ b/jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c
+@@ -66,12 +66,12 @@
+  * - /system/http_proxy/use_http_proxy
+  * - /system/http_proxy/use_same_proxy
+  */
+-typedef void* gconf_client_get_default_func();
++typedef void* gconf_client_get_default_func(void);
+ typedef char* gconf_client_get_string_func(void *, char *, void**);
+ typedef int   gconf_client_get_int_func(void*, char *, void**);
+ typedef int   gconf_client_get_bool_func(void*, char *, void**);
+ typedef int   gconf_init_func(int, char**, void**);
+-typedef void  g_type_init_func ();
++typedef void  g_type_init_func (void);
+ gconf_client_get_default_func* my_get_default_func = NULL;
+ gconf_client_get_string_func* my_get_string_func = NULL;
+ gconf_client_get_int_func* my_get_int_func = NULL;
+@@ -93,13 +93,15 @@
+  */
+ typedef struct _GProxyResolver GProxyResolver;
+ typedef struct _GSocketConnectable GSocketConnectable;
++typedef struct _GNetworkAddress GNetworkAddress;
++typedef struct _GCancellable GCancellable;
+ typedef struct GError GError;
+-typedef GProxyResolver* g_proxy_resolver_get_default_func();
+-typedef char** g_proxy_resolver_lookup_func();
+-typedef GSocketConnectable* g_network_address_parse_uri_func();
+-typedef const char* g_network_address_get_hostname_func();
+-typedef unsigned short g_network_address_get_port_func();
+-typedef void g_strfreev_func();
++typedef GProxyResolver* g_proxy_resolver_get_default_func(void);
++typedef char** g_proxy_resolver_lookup_func(GProxyResolver*, const char*, GCancellable*, GError**);
++typedef GSocketConnectable* g_network_address_parse_uri_func(const char*, unsigned short, GError**);
++typedef const char* g_network_address_get_hostname_func(GNetworkAddress*);
++typedef unsigned short g_network_address_get_port_func(GNetworkAddress*);
++typedef void g_strfreev_func(char**);
+ 
+ static g_proxy_resolver_get_default_func* g_proxy_resolver_get_default = NULL;
+ static g_proxy_resolver_lookup_func* g_proxy_resolver_lookup = NULL;
+@@ -415,8 +417,8 @@
+                     if (conn && !error) {
+                         const char* phost = NULL;
+                         unsigned short pport = 0;
+-                        phost = (*g_network_address_get_hostname)(conn);
+-                        pport = (*g_network_address_get_port)(conn);
++                        phost = (*g_network_address_get_hostname)((GNetworkAddress*)conn);
++                        pport = (*g_network_address_get_port)((GNetworkAddress*)conn);
+                         if (phost && pport > 0) {
+                             jobject type_proxy = NULL;
+                             jstring jhost = NULL;

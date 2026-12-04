@@ -66,14 +66,3 @@
      {
          FILE *fP = fopen("/proc/net/if_inet6", "r");
          char buf[255];
---- a/Inet6AddressImpl.c
-+++ b/Inet6AddressImpl.c
-@@ -787,7 +787,7 @@
-                              &optlen) <0) {
-             connect_rv = errno;
-           }
--          if (connect_rv == 0 || ECONNREFUSED) {
-+          if (connect_rv == 0 || connect_rv == ECONNREFUSED) {
-             close(fd);
-             return JNI_TRUE;
-           }
