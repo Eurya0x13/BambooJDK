@@ -2989,3 +2989,240 @@ diff --git a/hotspot/make/linux/makefiles/jsig.make b/hotspot/make/linux/makefil
  
  # DEBUG_BINARIES overrides everything, use full -g debug information
  ifeq ($(DEBUG_BINARIES), true)
+diff --git a/common/autoconf/boot-jdk.m4 b/common/autoconf/boot-jdk.m4
+--- a/common/autoconf/boot-jdk.m4
++++ b/common/autoconf/boot-jdk.m4
+@@ -54,7 +54,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            [FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`]
++            [FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`]
+             if test "x$FOUND_VERSION_78" = x; then
+               AC_MSG_NOTICE([Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring])
+               AC_MSG_NOTICE([(Your Boot JDK must be version 7 or 8)])
+diff --git a/common/autoconf/generated-configure.sh b/common/autoconf/generated-configure.sh
+--- a/common/autoconf/generated-configure.sh
++++ b/common/autoconf/generated-configure.sh
+@@ -13802,6 +13802,11 @@
+       VAR_OS_API=posix
+       VAR_OS_ENV=solaris
+       ;;
++    *android*)
++      VAR_OS=linux
++      VAR_OS_API=posix
++      VAR_OS_ENV=linux
++      ;;
+     *darwin*)
+       VAR_OS=macosx
+       VAR_OS_API=posix
+@@ -13946,6 +13951,11 @@
+       VAR_OS_API=posix
+       VAR_OS_ENV=solaris
+       ;;
++    *android*)
++      VAR_OS=linux
++      VAR_OS_API=posix
++      VAR_OS_ENV=linux
++      ;;
+     *darwin*)
+       VAR_OS=macosx
+       VAR_OS_API=posix
+@@ -20550,7 +20560,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -20893,7 +20903,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -21233,7 +21243,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -21432,7 +21442,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -21771,7 +21781,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -21997,7 +22007,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -22188,7 +22198,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -22407,7 +22417,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -22598,7 +22608,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -22817,7 +22827,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -23008,7 +23018,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -23227,7 +23237,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -23418,7 +23428,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -23624,7 +23634,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -23813,7 +23823,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -24020,7 +24030,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -24209,7 +24219,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -24415,7 +24425,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -24604,7 +24614,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -24811,7 +24821,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -25000,7 +25010,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}
+@@ -25188,7 +25198,7 @@
+             BOOT_JDK_VERSION=`"$BOOT_JDK/bin/java" -version 2>&1 | head -n 1`
+ 
+             # Extra M4 quote needed to protect [] in grep expression.
+-            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '\"1\.[78]\.'`
++            FOUND_VERSION_78=`echo $BOOT_JDK_VERSION | grep  '"1\.[78]\.'`
+             if test "x$FOUND_VERSION_78" = x; then
+               { $as_echo "$as_me:${as_lineno-$LINENO}: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&5
+ $as_echo "$as_me: Potential Boot JDK found at $BOOT_JDK is incorrect JDK version ($BOOT_JDK_VERSION); ignoring" >&6;}

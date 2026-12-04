@@ -37,34 +37,6 @@ index cc958da946f37a63db169f27b65cd3a7cb2e92ef..162e27c064293cf7f7a4bf7ec13331fb
          aarch64-* )
              config=`echo $1 | sed 's/^aarch64-/arm-/'`
              sub_args="$sub_args $config"
-diff --git a/common/autoconf/generated-configure.sh b/common/autoconf/generated-configure.sh
-index 2b16cf8710d54469fc09ab0229345d8e9c1dac57..8595c76dbdf3461bdbf74d356c8d0b031a3be8ca 100644
---- a/common/autoconf/generated-configure.sh
-+++ b/common/autoconf/generated-configure.sh
-@@ -13802,6 +13802,11 @@ test -n "$target_alias" &&
-       VAR_OS_API=posix
-       VAR_OS_ENV=solaris
-       ;;
-+    *android*)
-+      VAR_OS=linux
-+      VAR_OS_API=posix
-+      VAR_OS_ENV=linux
-+      ;;
-     *darwin*)
-       VAR_OS=macosx
-       VAR_OS_API=posix
-@@ -13946,6 +13951,11 @@ $as_echo "$OPENJDK_BUILD_OS-$OPENJDK_BUILD_CPU" >&6; }
-       VAR_OS_API=posix
-       VAR_OS_ENV=solaris
-       ;;
-+    *android*)
-+      VAR_OS=linux
-+      VAR_OS_API=posix
-+      VAR_OS_ENV=linux
-+      ;;
-     *darwin*)
-       VAR_OS=macosx
-       VAR_OS_API=posix
 diff --git a/common/autoconf/platform.m4 b/common/autoconf/platform.m4
 index f54942acf20a76c48e36838b879a98ea1cbdadaf..113c3de07a77114eac4d3c29fda8d6a39118f2d5 100644
 --- a/common/autoconf/platform.m4
