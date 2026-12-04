@@ -2781,3 +2781,24 @@ index 0000000000000000000000000000000000000000..fdf0ae21270c79a6e181686847c9c072
 +__END_DECLS
 +
 +#endif
+diff --git a/jdk/src/solaris/native/java/net/Inet4AddressImpl.c b/jdk/src/solaris/native/java/net/Inet4AddressImpl.c
+--- a/jdk/src/solaris/native/java/net/Inet4AddressImpl.c
++++ b/jdk/src/solaris/native/java/net/Inet4AddressImpl.c
+@@ -47,7 +47,7 @@
+ 
+ #include "java_net_Inet4AddressImpl.h"
+ 
+-#if defined(__GLIBC__) || (defined(__FreeBSD__) && (__FreeBSD_version >= 601104))
++#if !defined(__ANDROID__) && defined(__GLIBC__) || (defined(__FreeBSD__) && (__FreeBSD_version >= 601104))
+ #define HAS_GLIBC_GETHOSTBY_R   1
+ #endif
+ 
+@@ -654,7 +654,7 @@
+            */
+           if (icmplen >= 8 && icmp->icmp_type == ICMP_ECHOREPLY
+                && (ntohs(icmp->icmp_id) == pid)) {
+-            if ((him->sin_addr.s_addr == sa_recv.sin_addr.s_addr)) {
++            if (him->sin_addr.s_addr == sa_recv.sin_addr.s_addr) {
+               close(fd);
+               return JNI_TRUE;
+             }

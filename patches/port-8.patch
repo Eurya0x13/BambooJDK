@@ -65158,19 +65158,6 @@ index 0dee96b890262762f881743cd89b9899f37aea19..9aba5e02d3425106b8bea5f364e27ba2
  #ifdef MACOSX
  
  #include <CoreFoundation/CoreFoundation.h>
-diff --git a/jdk/src/solaris/native/java/net/Inet4AddressImpl.c b/jdk/src/solaris/native/java/net/Inet4AddressImpl.c
-index 8b2e3cdce9315622b3b4063c77b461e01607d3d0..37f75e3d4d8d07d95336ede1695a126913d295cd 100644
---- a/jdk/src/solaris/native/java/net/Inet4AddressImpl.c
-+++ b/jdk/src/solaris/native/java/net/Inet4AddressImpl.c
-@@ -47,7 +47,7 @@
- 
- #include "java_net_Inet4AddressImpl.h"
- 
--#if defined(__GLIBC__) || (defined(__FreeBSD__) && (__FreeBSD_version >= 601104))
-+#if !defined(__ANDROID__) && defined(__GLIBC__) || (defined(__FreeBSD__) && (__FreeBSD_version >= 601104))
- #define HAS_GLIBC_GETHOSTBY_R   1
- #endif
- 
 diff --git a/jdk/src/solaris/native/java/net/net_util_md.c b/jdk/src/solaris/native/java/net/net_util_md.c
 index bd0bd8c2c97ad794a90a66d905b1ef4c1c0cd9cc..44c3d57b1e09d8b8e3972771d4efcc2cf0d58163 100644
 --- a/jdk/src/solaris/native/java/net/net_util_md.c
