@@ -2255,7 +2255,7 @@ index 12b5ca0acd6408c5d0f572d4246aef082a755708..71d052c6948b7a5c8648e33b4ef86745
  
  void os::Linux::init_thread_fpu_state(void) {
 -#ifndef AMD64
-+#ifndef AMD64 && !defined(__ANDROID__)
++#if !defined(AMD64) && !defined(__ANDROID__)
    // set fpu to 53 bit precision
    set_fpu_control_word(0x27f);
  #endif // !AMD64
@@ -2284,7 +2284,7 @@ index 12b5ca0acd6408c5d0f572d4246aef082a755708..71d052c6948b7a5c8648e33b4ef86745
  
  void os::setup_fpu() {
 -#ifndef AMD64
-+#ifndef AMD64 && !defined(__ANDROID__)
++#if !defined(AMD64) && !defined(__ANDROID__)
    address fpu_cntrl = StubRoutines::addr_fpu_cntrl_wrd_std();
    __asm__ volatile (  "fldcw (%0)" :
                        : "r" (fpu_cntrl) : "memory");
