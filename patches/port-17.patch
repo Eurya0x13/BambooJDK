@@ -358,7 +358,7 @@ diff --git a/src/hotspot/os/linux/os_perf_linux.cpp b/src/hotspot/os/linux/os_pe
 index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055c26ffa3b 100644
 --- a/src/hotspot/os/linux/os_perf_linux.cpp
 +++ b/src/hotspot/os/linux/os_perf_linux.cpp
-@@ -45,9 +45,312 @@
+@@ -45,9 +45,324 @@
  #include <dlfcn.h>
  #include <pthread.h>
  #include <limits.h>
@@ -531,7 +531,11 @@ index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055
 +  }
 +};
 +ifaddrs_storage* new_ifaddrs_storage(ifaddrs** list) {
-+  ifaddrs_storage *storage;
++  ifaddrs_storage* storage = NEW_C_HEAP_OBJ_RETURN_NULL(ifaddrs_storage, mtInternal);
++  if (storage == nullptr) {
++    errno = ENOMEM;
++    return nullptr;
++  }
 +  memset(storage, 0, sizeof(*storage));
 +  // push_front onto `list`.
 +  storage->ifa.ifa_next = *list;
@@ -543,11 +547,12 @@ index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055
 +// cast is from a system header and should be ignored.
 +#pragma GCC diagnostic ignored "-Wold-style-cast"
 +#endif
-+static void __handle_netlink_response(ifaddrs** out, nlmsghdr* hdr) {
++static bool __handle_netlink_response(ifaddrs** out, nlmsghdr* hdr) {
 +  if (hdr->nlmsg_type == RTM_NEWLINK) {
 +    ifinfomsg* ifi = reinterpret_cast<ifinfomsg*>(NLMSG_DATA(hdr));
 +    // Create a new ifaddr entry, and set the interface index and flags.
 +    ifaddrs_storage* new_addr = new_ifaddrs_storage(out);
++    if (new_addr == nullptr) return false;
 +    new_addr->interface_index = ifi->ifi_index;
 +    new_addr->ifa.ifa_flags = ifi->ifi_flags;
 +    // Go through the various bits of information and find the name.
@@ -580,9 +585,10 @@ index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055
 +      addr = reinterpret_cast<const ifaddrs_storage*>(addr->ifa.ifa_next);
 +    }
 +    // If this is an unknown interface, ignore whatever we're being told about it.
-+    if (addr == nullptr) return;
++    if (addr == nullptr) return true;
 +    // Create a new ifaddr entry and copy what we already know.
 +    ifaddrs_storage* new_addr = new_ifaddrs_storage(out);
++    if (new_addr == nullptr) return false;
 +    // We can just copy the name rather than look for IFA_LABEL.
 +    strcpy(new_addr->name, addr->name);
 +    new_addr->ifa.ifa_name = new_addr->name;
@@ -606,6 +612,7 @@ index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055
 +      rta = RTA_NEXT(rta, rta_len);
 +    }
 +  }
++  return true;
 +}
 +static bool __send_netlink_request(int fd, int type) {
 +  struct NetlinkMessage {
@@ -627,7 +634,7 @@ index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055
 +    for (; NLMSG_OK(hdr, static_cast<size_t>(bytes_read)); hdr = NLMSG_NEXT(hdr, bytes_read)) {
 +      if (hdr->nlmsg_type == NLMSG_DONE) return true;
 +      if (hdr->nlmsg_type == NLMSG_ERROR) return false;
-+      __handle_netlink_response(out, hdr);
++      if (!__handle_netlink_response(out, hdr)) return false;
 +    }
 +  }
 +  // We only get here if recv fails before we see a NLMSG_DONE.
@@ -639,15 +646,20 @@ index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055
 +  // The kernel keeps packets under 8KiB (NLMSG_GOODSIZE),
 +  // but that's a bit too large to go on the stack.
 +  size_t buf_len = 8192;
-+  char* buf = NEW_C_HEAP_ARRAY(char, buf_len, mtInternal);
-+  if (buf == nullptr) return -1;
++  char* buf = NEW_C_HEAP_ARRAY_RETURN_NULL(char, buf_len, mtInternal);
++  if (buf == nullptr) {
++    errno = ENOMEM;
++    return -1;
++  }
 +  // Open the netlink socket and ask for all the links and addresses.
 +  int fd = socket(PF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
 +  bool okay = fd != -1 &&
 +      __send_netlink_request(fd, RTM_GETLINK) && __read_netlink_responses(fd, out, buf, buf_len) &&
 +      __send_netlink_request(fd, RTM_GETADDR) && __read_netlink_responses(fd, out, buf, buf_len);
 +  if (!okay) {
++    int saved_errno = errno;
 +    freeifaddrs(*out);
++    errno = saved_errno;
 +    // Ensure that callers crash if they forget to check for success.
 +    *out = nullptr;
 +  }
@@ -663,7 +675,7 @@ index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055
 +  while (list != nullptr) {
 +    ifaddrs* current = list;
 +    list = list->ifa_next;
-+    free(current);
++    FREE_C_HEAP_OBJ(current);
 +  }
 +}
 +#endif

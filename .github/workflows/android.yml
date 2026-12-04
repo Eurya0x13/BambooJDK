@@ -74,6 +74,11 @@ jobs:
       - name: Check Java 8 time-zone directory scan
         if: matrix.java == 8 && matrix.arch == 'aarch64'
         run: python3 tests/timezone_directory.py .build/cache/jdk8.tar.gz
+      - name: Check Android HotSpot network enumeration
+        if: matrix.java != 8 && matrix.arch == 'aarch64'
+        env:
+          MAJOR: ${{ matrix.java }}
+        run: python3 tests/ifaddrs.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: jre${{ matrix.java }}-android-${{ matrix.archive_arch }}
