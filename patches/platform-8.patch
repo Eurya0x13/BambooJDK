@@ -2850,3 +2850,17 @@ diff --git a/hotspot/src/cpu/aarch64/vm/c1_LIRAssembler_aarch64.cpp b/hotspot/sr
        __ br(Assembler::GE, *stub->entry());
      }
    }
+diff --git a/hotspot/src/cpu/aarch64/vm/templateTable_aarch64.cpp b/hotspot/src/cpu/aarch64/vm/templateTable_aarch64.cpp
+--- a/hotspot/src/cpu/aarch64/vm/templateTable_aarch64.cpp
++++ b/hotspot/src/cpu/aarch64/vm/templateTable_aarch64.cpp
+@@ -92,10 +92,6 @@
+ 
+ static inline Address aaddress(Register r) {
+   return iaddress(r);
+-}
+-
+-static inline Address at_rsp() {
+-  return Address(esp, 0);
+ }
+ 
+ // At top of Java expression stack which may be different than esp().  It
