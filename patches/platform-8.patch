@@ -435,6 +435,18 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  }
  
  void os::pause() {
+@@ -6402,7 +6520,11 @@
+   } else if (pid == 0) {
+     // child process
+ 
++#ifdef __ANDROID__
++    execve("/system/bin/sh", (char* const*)argv, environ);
++#else
+     execve("/bin/sh", (char* const*)argv, environ);
++#endif
+ 
+     // execve failed
+     _exit(-1);
 diff --git a/jdk/make/lib/Awt2dLibraries.gmk b/jdk/make/lib/Awt2dLibraries.gmk
 --- a/jdk/make/lib/Awt2dLibraries.gmk
 +++ b/jdk/make/lib/Awt2dLibraries.gmk

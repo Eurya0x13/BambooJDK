@@ -759,7 +759,7 @@ diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.c
 +  } else if (pid == 0) {
 +    // child process
 +
-+    ::execve("/bin/sh", (char* const*)argv, env);
++    ::execve("/system/bin/sh", (char* const*)argv, env);
 +
 +    // execve failed
 +    os::_exit(-1);

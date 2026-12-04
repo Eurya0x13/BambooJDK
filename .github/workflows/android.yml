@@ -85,6 +85,11 @@ jobs:
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/stop_report.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
+      - name: Check Android error-command subprocess
+        if: matrix.arch == 'aarch64'
+        env:
+          MAJOR: ${{ matrix.java }}
+        run: python3 tests/fork_exec.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - name: Check Java 8 font table cache ownership
         if: matrix.java == 8 && matrix.arch == 'aarch64'
         run: python3 tests/font_table_cache.py .build/cache/jdk8.tar.gz

@@ -683,36 +683,6 @@ index c37e25c42eb2b9b4272e5166a439022a08303954..a86042d0129e3faa23753712f4769055
  /**
     /proc/[number]/stat
                Status information about the process.  This is used by ps(1).  It is defined in /usr/src/linux/fs/proc/array.c.
-diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.cpp
-index 1561f50fba79a6f8a82495ec1374fc65742c5216..844a3b2d5f9aaf4725cb74ba9737e3c2e7769bec 100644
---- a/src/hotspot/os/posix/os_posix.cpp
-+++ b/src/hotspot/os/posix/os_posix.cpp
-@@ -67,7 +67,9 @@
- #include <sys/wait.h>
- #include <time.h>
- #include <unistd.h>
-+#ifndef __ANDROID__
- #include <utmpx.h>
-+#endif
- 
- #ifdef __APPLE__
-   #include <crt_externs.h>
-@@ -440,6 +442,7 @@ void os::Posix::print_load_average(outputStream* st) {
- // unfortunately it does not work on macOS and Linux because the utx chain has no entry
- // for reboot at least on my test machines
- void os::Posix::print_uptime_info(outputStream* st) {
-+#ifndef __ANDROID__
-   int bootsec = -1;
-   int currsec = time(NULL);
-   struct utmpx* ent;
-@@ -454,6 +457,7 @@ void os::Posix::print_uptime_info(outputStream* st) {
-   if (bootsec != -1) {
-     os::print_dhm(st, "OS uptime:", (long) (currsec-bootsec));
-   }
-+#endif
- }
- 
- static void print_rlimit(outputStream* st, const char* msg,
 diff --git a/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S b/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S
 index f541844b9d6dfd9d230ad73d0f19184731139af6..dd83b372330489a097e5902168108530056f404a 100644
 --- a/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S
