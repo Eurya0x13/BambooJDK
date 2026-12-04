@@ -713,7 +713,6 @@ index b03bd6ac8f1047300beb845bd3f9b14b6821638a..b297af89ed507c823d26da303e89e29a
  
  #ifdef MACOSX
 diff --git a/jdk/src/solaris/native/java/util/TimeZone_md.c b/jdk/src/solaris/native/java/util/TimeZone_md.c
-index 4a094a36df21609169e2976b3763b82a5d729fda..f9f8cea889483ec12464a693703c68288c34e6e3 100644
 --- a/jdk/src/solaris/native/java/util/TimeZone_md.c
 +++ b/jdk/src/solaris/native/java/util/TimeZone_md.c
 @@ -24,6 +24,9 @@
@@ -726,7 +725,58 @@ index 4a094a36df21609169e2976b3763b82a5d729fda..f9f8cea889483ec12464a693703c6828
  #include <stdio.h>
  #include <strings.h>
  #include <time.h>
-@@ -798,6 +801,10 @@ findJavaTZ_md(const char *java_home_dir)
+@@ -118,11 +121,15 @@
+ findZoneinfoFile(char *buf, size_t size, const char *dir)
+ {
+     DIR *dirp = NULL;
++#ifdef __ANDROID__
++    struct dirent *dp = NULL;
++#else
+     struct dirent64 *dp = NULL;
+     struct dirent64 *entry = NULL;
++    long name_max = 0;
++#endif
+     char *pathname = NULL;
+     char *tz = NULL;
+-    long name_max = 0;
+ 
+     if (strcmp(dir, ZONEINFO_DIR) == 0) {
+         /* fast path for 1st iteration */
+@@ -146,6 +153,7 @@
+         return NULL;
+     }
+ 
++#ifndef __ANDROID__
+     name_max = pathconf(dir, _PC_NAME_MAX);
+     // If pathconf did not work, fall back to a mimimum buffer size.
+     if (name_max < 1024) {
+@@ -158,7 +166,13 @@
+         return NULL;
+     }
+ 
++#endif
++
++#ifdef __ANDROID__
++    while ((dp = readdir(dirp)) != NULL) {
++#else
+     while (readdir64_r(dirp, entry, &dp) == 0 && dp != NULL) {
++#endif
+         /*
+          * Skip '.' and '..' (and possibly other .* files)
+          */
+@@ -196,9 +210,11 @@
+         }
+     }
+ 
++#ifndef __ANDROID__
+     if (entry != NULL) {
+         free((void *) entry);
+     }
++#endif
+     if (dirp != NULL) {
+         (void) closedir(dirp);
+     }
+@@ -798,6 +814,10 @@
      tz = getenv("TZ");
  
      if (tz == NULL || *tz == '\0') {
