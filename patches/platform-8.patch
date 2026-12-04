@@ -2106,3 +2106,15 @@ diff --git a/jdk/src/share/native/java/util/zip/zip_util.c b/jdk/src/share/nativ
  
  /*
   * Reads zip file central directory. Returns the file position of first
+diff --git a/jdk/src/share/native/sun/awt/image/awt_parseImage.c b/jdk/src/share/native/sun/awt/image/awt_parseImage.c
+--- a/jdk/src/share/native/sun/awt/image/awt_parseImage.c
++++ b/jdk/src/share/native/sun/awt/image/awt_parseImage.c
+@@ -852,7 +852,7 @@
+             hintP->needToExpand = TRUE;
+             hintP->expandToNbits = cmodelP->maxNbits;
+         }
+-        else if (rasterP->sppsm.offsets != NULL) {
++        else {
+             for (i=0; i < rasterP->numBands; i++) {
+                 if (!(rasterP->sppsm.offsets[i] % 8)) {
+                     hintP->needToExpand  = TRUE;
