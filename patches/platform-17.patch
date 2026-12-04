@@ -961,3 +961,74 @@ diff --git a/src/java.security.jgss/share/native/libj2gss/gssapi.h b/src/java.se
  #    pragma pack(pop)
  #endif
  
+diff --git a/src/hotspot/share/c1/c1_LIR.cpp b/src/hotspot/share/c1/c1_LIR.cpp
+--- a/src/hotspot/share/c1/c1_LIR.cpp
++++ b/src/hotspot/share/c1/c1_LIR.cpp
+@@ -560,7 +560,7 @@
+       if (opAllocObj->_tmp3->is_valid())         do_temp(opAllocObj->_tmp3);
+       if (opAllocObj->_tmp4->is_valid())         do_temp(opAllocObj->_tmp4);
+       if (opAllocObj->_result->is_valid())       do_output(opAllocObj->_result);
+-                                                 do_stub(opAllocObj->_stub);
++      do_stub(opAllocObj->_stub);
+       break;
+     }
+ 
+@@ -874,7 +874,7 @@
+       if (opTypeCheck->_tmp2->is_valid())         do_temp(opTypeCheck->_tmp2);
+       if (opTypeCheck->_tmp3->is_valid())         do_temp(opTypeCheck->_tmp3);
+       if (opTypeCheck->_result->is_valid())       do_output(opTypeCheck->_result);
+-                                                  do_stub(opTypeCheck->_stub);
++      do_stub(opTypeCheck->_stub);
+       break;
+     }
+ 
+@@ -889,12 +889,12 @@
+       assert(opCompareAndSwap->_cmp_value->is_valid(), "used");
+       assert(opCompareAndSwap->_new_value->is_valid(), "used");
+       if (opCompareAndSwap->_info)                    do_info(opCompareAndSwap->_info);
+-                                                      do_input(opCompareAndSwap->_addr);
+-                                                      do_temp(opCompareAndSwap->_addr);
+-                                                      do_input(opCompareAndSwap->_cmp_value);
+-                                                      do_temp(opCompareAndSwap->_cmp_value);
+-                                                      do_input(opCompareAndSwap->_new_value);
+-                                                      do_temp(opCompareAndSwap->_new_value);
++      do_input(opCompareAndSwap->_addr);
++      do_temp(opCompareAndSwap->_addr);
++      do_input(opCompareAndSwap->_cmp_value);
++      do_temp(opCompareAndSwap->_cmp_value);
++      do_input(opCompareAndSwap->_new_value);
++      do_temp(opCompareAndSwap->_new_value);
+       if (opCompareAndSwap->_tmp1->is_valid())        do_temp(opCompareAndSwap->_tmp1);
+       if (opCompareAndSwap->_tmp2->is_valid())        do_temp(opCompareAndSwap->_tmp2);
+       if (opCompareAndSwap->_result->is_valid())      do_output(opCompareAndSwap->_result);
+@@ -916,7 +916,7 @@
+       if (opAllocArray->_tmp3->is_valid())            do_temp(opAllocArray->_tmp3);
+       if (opAllocArray->_tmp4->is_valid())            do_temp(opAllocArray->_tmp4);
+       if (opAllocArray->_result->is_valid())          do_output(opAllocArray->_result);
+-                                                      do_stub(opAllocArray->_stub);
++      do_stub(opAllocArray->_stub);
+       break;
+     }
+ 
+diff --git a/src/hotspot/share/gc/shenandoah/c1/shenandoahBarrierSetC1.hpp b/src/hotspot/share/gc/shenandoah/c1/shenandoahBarrierSetC1.hpp
+--- a/src/hotspot/share/gc/shenandoah/c1/shenandoahBarrierSetC1.hpp
++++ b/src/hotspot/share/gc/shenandoah/c1/shenandoahBarrierSetC1.hpp
+@@ -160,12 +160,12 @@
+       assert(_cmp_value->is_valid(), "used");
+       assert(_new_value->is_valid(), "used");
+       if (_info)                    state->do_info(_info);
+-                                    state->do_input(_addr);
+-                                    state->do_temp(_addr);
+-                                    state->do_input(_cmp_value);
+-                                    state->do_temp(_cmp_value);
+-                                    state->do_input(_new_value);
+-                                    state->do_temp(_new_value);
++      state->do_input(_addr);
++      state->do_temp(_addr);
++      state->do_input(_cmp_value);
++      state->do_temp(_cmp_value);
++      state->do_input(_new_value);
++      state->do_temp(_new_value);
+       if (_tmp1->is_valid())        state->do_temp(_tmp1);
+       if (_tmp2->is_valid())        state->do_temp(_tmp2);
+       if (_result->is_valid())      state->do_output(_result);
