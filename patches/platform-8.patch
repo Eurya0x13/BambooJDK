@@ -2493,3 +2493,15 @@ diff --git a/jdk/src/solaris/native/sun/awt/awt_Event.h b/jdk/src/solaris/native
  
  #include "jni_util.h"
  
+diff --git a/jdk/src/share/back/util.c b/jdk/src/share/back/util.c
+--- a/jdk/src/share/back/util.c
++++ b/jdk/src/share/back/util.c
+@@ -2124,7 +2124,7 @@
+ jdwpError
+ map2jdwpError(jvmtiError error)
+ {
+-    switch ( error ) {
++    switch ((int)error) {
+         case JVMTI_ERROR_NONE:
+             return JDWP_ERROR(NONE);
+         case AGENT_ERROR_INVALID_THREAD:
