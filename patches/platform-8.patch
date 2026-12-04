@@ -2094,3 +2094,15 @@ diff --git a/jdk/src/share/native/sun/security/jgss/wrapper/gssapi.h b/jdk/src/s
  #    pragma pack(pop)
  #endif
  
+diff --git a/jdk/src/share/native/java/util/zip/zip_util.c b/jdk/src/share/native/java/util/zip/zip_util.c
+--- a/jdk/src/share/native/java/util/zip/zip_util.c
++++ b/jdk/src/share/native/java/util/zip/zip_util.c
+@@ -554,7 +554,7 @@
+ }
+ 
+ #define ZIP_FORMAT_ERROR(message) \
+-if (1) { zip->msg = message; goto Catch; } else ((void)0)
++do { zip->msg = message; goto Catch; } while (0)
+ 
+ /*
+  * Reads zip file central directory. Returns the file position of first
