@@ -1916,3 +1916,15 @@ diff --git a/jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c b/jdk/src
                          if (phost && pport > 0) {
                              jobject type_proxy = NULL;
                              jstring jhost = NULL;
+diff --git a/jdk/src/share/native/common/jni_util.h b/jdk/src/share/native/common/jni_util.h
+--- a/jdk/src/share/native/common/jni_util.h
++++ b/jdk/src/share/native/common/jni_util.h
+@@ -407,7 +407,7 @@
+ 
+ int getFastEncoding();
+ 
+-void initializeEncoding();
++void initializeEncoding(JNIEnv *env);
+ 
+ void* getProcessHandle();
+ 
