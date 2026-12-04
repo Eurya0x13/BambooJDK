@@ -65448,10 +65448,9 @@ index 598dc41eb06994740b52bee41183a39e6095bdf2..f335597be493101756a673a5eb090442
  void* getProcessHandle() {
      static void *procHandle = NULL;
 diff --git a/jdk/src/solaris/native/java/io/UnixFileSystem_md.c b/jdk/src/solaris/native/java/io/UnixFileSystem_md.c
-index 225e23f8dd6973dac9188617e2bf20a09805d26f..0aa62ba29070c2b3e1628bb37e205f9aded6835e 100644
 --- a/jdk/src/solaris/native/java/io/UnixFileSystem_md.c
 +++ b/jdk/src/solaris/native/java/io/UnixFileSystem_md.c
-@@ -209,8 +209,8 @@ Java_java_io_UnixFileSystem_getLastModifiedTime(JNIEnv *env, jobject this,
+@@ -209,8 +209,8 @@
          struct stat64 sb;
          if (stat64(path, &sb) == 0) {
  #ifndef MACOSX
@@ -65462,7 +65461,67 @@ index 225e23f8dd6973dac9188617e2bf20a09805d26f..0aa62ba29070c2b3e1628bb37e205f9a
  #else
              rv  = (jlong)sb.st_mtimespec.tv_sec * 1000;
              rv += (jlong)sb.st_mtimespec.tv_nsec / 1000000;
-@@ -399,8 +399,8 @@ Java_java_io_UnixFileSystem_setLastModifiedTime(JNIEnv *env, jobject this,
+@@ -285,8 +285,12 @@
+                                  jobject file)
+ {
+     DIR *dir = NULL;
++#ifdef __ANDROID__
++    struct dirent *ptr;
++#else
+     struct dirent64 *ptr;
+     struct dirent64 *result;
++#endif
+     int len, maxlen;
+     jobjectArray rv, old;
+     jclass str_class;
+@@ -299,12 +303,14 @@
+     } END_PLATFORM_STRING(env, path);
+     if (dir == NULL) return NULL;
+ 
++#ifndef __ANDROID__
+     ptr = malloc(sizeof(struct dirent64) + (PATH_MAX + 1));
+     if (ptr == NULL) {
+         JNU_ThrowOutOfMemoryError(env, "heap allocation failed");
+         closedir(dir);
+         return NULL;
+     }
++#endif
+ 
+     /* Allocate an initial String array */
+     len = 0;
+@@ -313,7 +319,11 @@
+     if (rv == NULL) goto error;
+ 
+     /* Scan the directory */
++#ifdef __ANDROID__
++    while ((ptr = readdir(dir)) != NULL) {
++#else
+     while ((readdir64_r(dir, ptr, &result) == 0)  && (result != NULL)) {
++#endif
+         jstring name;
+         if (!strcmp(ptr->d_name, ".") || !strcmp(ptr->d_name, ".."))
+             continue;
+@@ -334,7 +344,9 @@
+         (*env)->DeleteLocalRef(env, name);
+     }
+     closedir(dir);
++#ifndef __ANDROID__
+     free(ptr);
++#endif
+ 
+     /* Copy the final results into an appropriately-sized array */
+     old = rv;
+@@ -349,7 +361,9 @@
+ 
+  error:
+     closedir(dir);
++#ifndef __ANDROID__
+     free(ptr);
++#endif
+     return NULL;
+ }
+ 
+@@ -399,8 +413,8 @@
  
              /* Preserve access time */
  #ifndef MACOSX
