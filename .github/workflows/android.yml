@@ -77,6 +77,11 @@ jobs:
       - name: Check Java 17 compile threshold scaling
         if: matrix.java == 17 && matrix.arch == 'aarch64'
         run: python3 tests/compile_threshold.py .build/cache/jdk17.tar.gz
+      - name: Check management process stat parsing
+        if: matrix.java != 8 && matrix.arch == 'aarch64'
+        env:
+          MAJOR: ${{ matrix.java }}
+        run: python3 tests/proc_stat.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - name: Check Android HotSpot network enumeration
         if: matrix.java != 8 && matrix.arch == 'aarch64'
         env:

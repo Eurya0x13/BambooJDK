@@ -912,3 +912,88 @@ diff --git a/src/java.security.jgss/share/native/libj2gss/gssapi.h b/src/java.se
  #    pragma pack(pop)
  #endif
  
+diff --git a/src/jdk.management/linux/native/libmanagement_ext/UnixOperatingSystem.c b/src/jdk.management/linux/native/libmanagement_ext/UnixOperatingSystem.c
+--- a/src/jdk.management/linux/native/libmanagement_ext/UnixOperatingSystem.c
++++ b/src/jdk.management/linux/native/libmanagement_ext/UnixOperatingSystem.c
+@@ -62,7 +62,7 @@
+     ticks *cpus;
+ } counters;
+ 
+-#define DEC_64 "%"SCNd64
++#define DEC_64 "%"SCNu64
+ #define NS_PER_SEC 1000000000
+ 
+ static int next_line(FILE *f) {
+@@ -140,38 +140,33 @@
+     return 0;
+ }
+ 
++static int vread_statdata(const char *procfile, const char *fmt, va_list args)
++    __attribute__((format(scanf, 2, 0)));
+ static int vread_statdata(const char *procfile, const char *fmt, va_list args) {
+-    FILE    *f;
+-    int     n;
+-    char     buf[2048];
+-
+-    if ((f = fopen(procfile, "r")) == NULL) {
+-        return -1;
+-    }
+-
+-    if ((n = fread(buf, 1, sizeof(buf), f)) != -1) {
+-    char *tmp;
+-
+-    buf[n-1] = '\0';
+-    /** skip through pid and exec name. the exec name _could be wacky_ (renamed) and
+-     *  make scanf go mupp.
+-     */
+-    if ((tmp = strrchr(buf, ')')) != NULL) {
+-        // skip the ')' and the following space but check that the buffer is long enough
+-        tmp += 2;
+-        if (tmp < buf + n) {
+-        n = vsscanf(tmp, fmt, args);
+-        }
+-    }
+-    }
+-
++    FILE *f = fopen(procfile, "r");
++    if (f == NULL) {
++        return -1;
++    }
++
++    char buf[2048];
++    size_t len = fread(buf, 1, sizeof(buf) - 1, f);
++    int n = -1;
++    if (len > 0 && !ferror(f)) {
++        buf[len] = '\0';
++        // The process name can contain spaces and parentheses.
++        char *tmp = strrchr(buf, ')');
++        if (tmp != NULL && tmp[1] == ' ' && tmp[2] != '\0') {
++            n = vsscanf(tmp + 2, fmt, args);
++        }
++    }
+     fclose(f);
+-
+     return n;
+ }
+ 
++static int read_statdata(const char *procfile, const char *fmt, ...)
++    __attribute__((format(scanf, 2, 3)));
+ static int read_statdata(const char *procfile, const char *fmt, ...) {
+-    int       n;
++    int n;
+     va_list args;
+ 
+     va_start(args, fmt);
+@@ -182,9 +177,9 @@
+ 
+ /** read user and system ticks from a named procfile, assumed to be in 'stat' format then. */
+ static int read_ticks(const char *procfile, uint64_t *userTicks, uint64_t *systemTicks) {
+-    return read_statdata(procfile, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u "DEC_64" "DEC_64,
+-             userTicks, systemTicks
+-             );
++    int n = read_statdata(procfile, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u "DEC_64" "DEC_64,
++                          userTicks, systemTicks);
++    return n == 2 ? 2 : -1;
+ }
+ 
+ /**
