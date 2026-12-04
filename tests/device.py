@@ -70,7 +70,8 @@ def main():
         classes = Path(tmp) / "classes"
         classes.mkdir()
         sources = ["AndroidCheck", "NetworkCheck", "NioInterruptCheck", "DirectoryCheck", "FontCheck", "DnsCheck", "JpegCheck",
-                   "Inet6InjectedCheck", "AwtLoadFailureCheck", "DirectoryErrorCheck", "OpenFilesCheck", "ProxyCheck"]
+                   "Inet6InjectedCheck", "AwtLoadFailureCheck", "DirectoryErrorCheck", "OpenFilesCheck", "ProxyCheck",
+                   "LauncherExitCheck"]
         subprocess.run([java/"javac", "--release", "8", "-d", classes,
                         *[ROOT/"tests"/(name+".java") for name in sources]], check=True)
         jar = Path(tmp) / "test.jar"
@@ -79,6 +80,7 @@ def main():
         awt_shim = Path(tmp) / "libawt-load-test.so"
         directory_shim = Path(tmp) / "libdirectory-read-test.so"
         proxy_mock = Path(tmp) / "libgio-2.0.so"
+        launcher_shim = Path(tmp) / "liblauncher-thread-test.so"
         subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384",
                         ROOT/"tests/awt_load_shim.c", "-ldl", "-o", awt_shim], check=True)
         if "8" in args.majors:
@@ -86,6 +88,8 @@ def main():
                             ROOT/"tests/reachability_shim.c", "-ldl", "-o", shim], check=True)
             subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384",
                             ROOT/"tests/directory_read_shim.c", "-ldl", "-o", directory_shim], check=True)
+            subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384",
+                            ROOT/"tests/launcher_thread_shim.c", "-ldl", "-o", launcher_shim], check=True)
         if any(v in args.majors for v in ("8", "17", "21")):
             subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384",
                             "-Wl,-soname,libgio-2.0.so", ROOT/"tests/mock_gio.c", "-o", proxy_mock], check=True)
@@ -97,7 +101,7 @@ def main():
             processor = libs + "/libbamboo_java_processor.so"
             files = [jar, clock, awt_shim]
             if "8" in args.majors:
-                files.extend((shim, directory_shim))
+                files.extend((shim, directory_shim, launcher_shim))
             if any(v in args.majors for v in ("8", "17", "21")):
                 files.append(proxy_mock)
             if args.processor:
@@ -154,6 +158,25 @@ def main():
                             "directory read error propagated" not in result):
                         raise RuntimeError("Directory error probe did not complete: "+result)
                     print(result, flush=True)
+                    java_arch = "aarch64" if args.arch == "arm64" else "amd64"
+                    jli_dir = home+"/lib/"+java_arch
+                    launcher_ld = ":".join((jli_dir+"/jli", jli_dir, jli_dir+"/server", libs))
+                    launcher = ["/system/bin/linker64", home+"/bin/java"]
+                    version = read(app("env", "LD_LIBRARY_PATH="+launcher_ld,
+                                       "timeout", "35", *launcher, "-version"))
+                    if "version" not in version:
+                        raise RuntimeError("Java launcher version probe did not complete: "+version)
+                    failure = subprocess.run(app("env", "LD_LIBRARY_PATH="+launcher_ld, "timeout", "35",
+                                                 *launcher, "-cp", jar_dest, "LauncherExitCheck"),
+                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    if failure.returncode != 1 or "expected launcher test failure" not in failure.stdout:
+                        raise RuntimeError("Java launcher exit status probe failed: "+failure.stdout)
+                    fallback = read(app("env", "LD_LIBRARY_PATH="+launcher_ld,
+                                        "LD_PRELOAD="+stage+"/"+launcher_shim.name,
+                                        "timeout", "35", *launcher, "-version"))
+                    if "TEST launcher pthread_create failure" not in fallback or "version" not in fallback:
+                        raise RuntimeError("Java launcher fallback probe did not complete: "+fallback)
+                    print("PASS Java 8 - launcher exit status and thread creation fallback", flush=True)
                 if v in ("8", "17", "21"):
                     result = read(app("env", "LD_LIBRARY_PATH="+stage+":"+libs,
                                       "timeout", "35", *prefix, processor, home, libs,

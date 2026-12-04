@@ -65367,10 +65367,9 @@ index fb446db739a58a7102b0bd99de93b1798bd163b7..5e062256d075db65344b69c1a54b1ae2
  
  /*
 diff --git a/jdk/src/solaris/bin/java_md_solinux.c b/jdk/src/solaris/bin/java_md_solinux.c
-index a96713757d80b5522a3db3f92b4a46235f4653f7..d911b544279dddc5b5ab8166907876c49bfa6b44 100644
 --- a/jdk/src/solaris/bin/java_md_solinux.c
 +++ b/jdk/src/solaris/bin/java_md_solinux.c
-@@ -958,6 +958,57 @@ SetExecname(char **argv)
+@@ -958,6 +958,57 @@
              }
          }
      }
@@ -65428,6 +65427,50 @@ index a96713757d80b5522a3db3f92b4a46235f4653f7..d911b544279dddc5b5ab8166907876c4
  #elif defined(__linux__)
      {
          const char* self = "/proc/self/exe";
+@@ -1023,6 +1074,22 @@
+         hSplashLib = NULL;
+     }
+ }
++
++#ifndef __solaris__
++typedef struct {
++    int (JNICALL *continuation)(void *);
++    void *args;
++} LauncherThreadArgs;
++
++/* pthread_create requires a void* return value, unlike JavaMain. */
++static void *launcherThreadMain(void *value) {
++    LauncherThreadArgs *thread_args = (LauncherThreadArgs *)value;
++    int (JNICALL *continuation)(void *) = thread_args->continuation;
++    void *args = thread_args->args;
++    free(thread_args);
++    return (void *)(intptr_t)continuation(args);
++}
++#endif
+ 
+ /*
+  * Block current thread and continue execution in a new thread
+@@ -1040,11 +1107,16 @@
+       pthread_attr_setstacksize(&attr, stack_size);
+     }
+ 
+-    if (pthread_create(&tid, &attr, (void *(*)(void*))continuation, (void*)args) == 0) {
+-      void * tmp;
+-      pthread_join(tid, &tmp);
+-      rslt = (int)tmp;
++    LauncherThreadArgs *thread_args = malloc(sizeof(*thread_args));
++    if (thread_args != NULL) {
++      thread_args->continuation = continuation;
++      thread_args->args = args;
++    }
++    if (thread_args != NULL && pthread_create(&tid, &attr, launcherThreadMain, thread_args) == 0) {
++      void *tmp = NULL;
++      rslt = pthread_join(tid, &tmp) == 0 ? (int)(intptr_t)tmp : 1;
+     } else {
++      free(thread_args);
+      /*
+       * Continue execution in current thread if for some reason (e.g. out of
+       * memory/LWP)  a new thread can't be created. This will likely fail
 diff --git a/jdk/src/solaris/native/common/jni_util_md.c b/jdk/src/solaris/native/common/jni_util_md.c
 index 598dc41eb06994740b52bee41183a39e6095bdf2..f335597be493101756a673a5eb090442d4a93b07 100644
 --- a/jdk/src/solaris/native/common/jni_util_md.c
