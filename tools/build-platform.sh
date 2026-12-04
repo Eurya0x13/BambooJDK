@@ -62,8 +62,10 @@ if [[ $major == 8 ]]; then
         OBJCOPY="$tc/bin/llvm-objcopy" OBJDUMP="$tc/bin/llvm-objdump" \
         READELF="$tc/bin/llvm-readelf" BUILD_CC=clang BUILD_CXX=clang++
     # The Android runtime baseline does not ship the Linux serviceability agent.
+    # These generators run on the required Java 8 bootstrap JDK.
     make CONF=bamboo JOBS="$jobs" LIBCXX= BUILDLIBSAPROC= \
-        ADD_SA_BINARIES/x86= ADD_SA_BINARIES/aarch64= jdk
+        ADD_SA_BINARIES/x86= ADD_SA_BINARIES/aarch64= \
+        BOOT_SOURCE_LANGUAGE_VERSION=8 BOOT_TARGET_CLASS_VERSION=8 jdk
 else
     if [[ $arch == aarch64 ]]; then cp "$repo/src/android_aarch64.hpp" src/hotspot/cpu/aarch64/; fi
     cp "$repo/src/android_locale.h" src/java.base/unix/native/libjava/
