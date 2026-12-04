@@ -66203,21 +66203,6 @@ index dc34e1a941313831751324aeaa849cafeea0f05f..a3888f0f27dda52df5b10be484b31737
  #endif
  
  #include "jni.h"
-diff --git a/jdk/src/solaris/native/sun/nio/ch/NativeThread.c b/jdk/src/solaris/native/sun/nio/ch/NativeThread.c
-index 5e2a78b7af320ded79c83b44eda6284f78cedb9f..36504645b620e6817b2753dc65129653f44b28f5 100644
---- a/jdk/src/solaris/native/sun/nio/ch/NativeThread.c
-+++ b/jdk/src/solaris/native/sun/nio/ch/NativeThread.c
-@@ -32,6 +32,10 @@
- #include "sun_nio_ch_NativeThread.h"
- #include "nio_util.h"
- 
-+#ifdef __ANDROID__
-+# define __SIGRTMAX SIGRTMAX
-+#endif
-+
- #ifdef __linux__
-   #include <pthread.h>
-   #include <sys/signal.h>
 diff --git a/jdk/src/solaris/native/sun/nio/ch/Net.c b/jdk/src/solaris/native/sun/nio/ch/Net.c
 index fcb6197c1d3f6b5edb5603e4a5ec41085e46d036..0f24b654b06980f06ddd2e9060b3b796426ab02d 100644
 --- a/jdk/src/solaris/native/sun/nio/ch/Net.c

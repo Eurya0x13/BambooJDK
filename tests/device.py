@@ -69,7 +69,7 @@ def main():
         java = Path(os.environ["JAVA_HOME"]) / "bin"
         classes = Path(tmp) / "classes"
         classes.mkdir()
-        sources = ["AndroidCheck", "NetworkCheck", "FontCheck", "DnsCheck", "JpegCheck",
+        sources = ["AndroidCheck", "NetworkCheck", "NioInterruptCheck", "FontCheck", "DnsCheck", "JpegCheck",
                    "Inet6InjectedCheck", "AwtLoadFailureCheck"]
         subprocess.run([java/"javac", "--release", "8", "-d", classes,
                         *[ROOT/"tests"/(name+".java") for name in sources]], check=True)
@@ -109,6 +109,7 @@ def main():
                             raise RuntimeError("Could not stage Java "+v)
                 probes = [("AndroidCheck", stage+"/"+clock.name, zone, locale, args.phone_interface,
                            str(args.require_heap_tags).lower()), ("FontCheck",), ("JpegCheck",),
+                          ("NioInterruptCheck",),
                           ("DnsCheck", args.srv_name) if args.srv_name else ("DnsCheck",)]
                 if args.host_ip:
                     probes.append(("NetworkCheck", args.phone_interface, args.host_ip, str(server.getsockname()[1])))
