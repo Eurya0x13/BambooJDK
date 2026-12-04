@@ -1940,3 +1940,15 @@ diff --git a/jdk/src/share/bin/java.c b/jdk/src/share/bin/java.c
  static int  KnownVMIndex(const char* name);
  static void FreeKnownVMs();
  static jboolean IsWildCardEnabled();
+diff --git a/jdk/src/share/back/error_messages.c b/jdk/src/share/back/error_messages.c
+--- a/jdk/src/share/back/error_messages.c
++++ b/jdk/src/share/back/error_messages.c
+@@ -140,7 +140,7 @@
+ const char *
+ jvmtiErrorText(jvmtiError error)
+ {
+-    switch (error) {
++    switch ((int)error) {
+         CASE_RETURN_TEXT(JVMTI_ERROR_NONE)
+         CASE_RETURN_TEXT(JVMTI_ERROR_INVALID_THREAD)
+         CASE_RETURN_TEXT(JVMTI_ERROR_INVALID_THREAD_GROUP)
