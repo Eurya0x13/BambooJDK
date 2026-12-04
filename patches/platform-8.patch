@@ -2802,3 +2802,15 @@ diff --git a/jdk/src/solaris/native/java/net/Inet4AddressImpl.c b/jdk/src/solari
                close(fd);
                return JNI_TRUE;
              }
+diff --git a/make/common/NativeCompilation.gmk b/make/common/NativeCompilation.gmk
+--- a/make/common/NativeCompilation.gmk
++++ b/make/common/NativeCompilation.gmk
+@@ -248,6 +248,8 @@
+       $1_LDEXE:=$(LDEXE)
+     endif
+     $1_LD:=$(LD)
++    # This is a C link: Clang does not use its C++ runtime selection flag.
++    $1_LDFLAGS := $$(filter-out -static-libstdc++,$$($1_LDFLAGS))
+   else
+     ifeq (C++,$$($1_LANG))
+       $1_LD:=$(LDCXX)
