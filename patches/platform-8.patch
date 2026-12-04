@@ -2535,3 +2535,64 @@ diff --git a/jdk/src/share/bin/parse_manifest.c b/jdk/src/share/bin/parse_manife
          close(fd);
          return (-2);
      }
+diff --git a/jdk/src/share/native/sun/font/FontInstanceAdapter.cpp b/jdk/src/share/native/sun/font/FontInstanceAdapter.cpp
+--- a/jdk/src/share/native/sun/font/FontInstanceAdapter.cpp
++++ b/jdk/src/share/native/sun/font/FontInstanceAdapter.cpp
+@@ -34,6 +34,9 @@
+  */
+ 
+ #include "FontInstanceAdapter.h"
++#include <stdlib.h>
++
++U_NAMESPACE_BEGIN
+ 
+ FontInstanceAdapter::FontInstanceAdapter(JNIEnv *theEnv,
+                                          jobject theFont2D,
+@@ -108,15 +111,27 @@
+   jsize  len = 0;
+   jbyteArray tableBytes = (jbyteArray)
+     env->CallObjectMethod(font2D, sunFontIDs.getTableBytesMID, tableTag);
++  if (env->ExceptionCheck()) {
++    return 0;
++  }
+   if (!IS_NULL(tableBytes)) {
+     len = env->GetArrayLength(tableBytes);
+-    result = new jbyte[len];
++    // The cache is owned by freeLayoutTableCache, which uses free().
++    result = (jbyte*)malloc(len == 0 ? 1 : (size_t)len);
++    if (result == NULL) {
++      JNU_ThrowOutOfMemoryError(env, "font table allocation failed");
++      return 0;
++    }
+     env->GetByteArrayRegion(tableBytes, 0, len, result);
++    if (env->ExceptionCheck()) {
++      free(result);
++      return 0;
++    }
+   }
+ 
+   if (cacheIdx<LAYOUTCACHE_ENTRIES) { // if cacheable table
+     layoutTables->entries[cacheIdx].len = len;
+-    layoutTables->entries[cacheIdx].ptr = (const void*)result;
++    layoutTables->entries[cacheIdx].ptr = result;
+   }
+ 
+   length = len;
+@@ -337,3 +352,5 @@
+ 
+     return root;
+ }
++
++U_NAMESPACE_END
+diff --git a/jdk/src/share/native/sun/font/fontscalerdefs.h b/jdk/src/share/native/sun/font/fontscalerdefs.h
+--- a/jdk/src/share/native/sun/font/fontscalerdefs.h
++++ b/jdk/src/share/native/sun/font/fontscalerdefs.h
+@@ -124,7 +124,7 @@
+ #define KERN_TAG 0x6B65726E /* 'kern' */
+ 
+ typedef struct TTLayoutTableCacheEntry {
+-  const void* ptr;
++  void* ptr;
+   int   len;
+ } TTLayoutTableCacheEntry;
+ 

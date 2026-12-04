@@ -80,6 +80,9 @@ jobs:
       - name: Check Java 17 Android IPv6 socket probe
         if: matrix.java == 17 && matrix.arch == 'aarch64'
         run: python3 tests/ipv6_probe.py .build/cache/jdk17.tar.gz
+      - name: Check Java 8 font table cache ownership
+        if: matrix.java == 8 && matrix.arch == 'aarch64'
+        run: python3 tests/font_table_cache.py .build/cache/jdk8.tar.gz
       - name: Check management process stat parsing
         if: matrix.java != 8 && matrix.arch == 'aarch64'
         env:

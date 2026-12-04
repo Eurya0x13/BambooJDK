@@ -61756,25 +61756,6 @@ index 0000000000000000000000000000000000000000..5a48975116b4a9fa19f975fbbaee6742
 +struct __locale_t;
 +typedef struct __locale_t* locale_t;
 +#endif /* _XLOCALE_H_ */
-diff --git a/jdk/src/share/native/sun/font/FontInstanceAdapter.cpp b/jdk/src/share/native/sun/font/FontInstanceAdapter.cpp
-index 7a34bdf192ee90da5e3e4b71f91019acbee0e574..884c21ca037e21021c569ceb398b630c31b1abd1 100644
---- a/jdk/src/share/native/sun/font/FontInstanceAdapter.cpp
-+++ b/jdk/src/share/native/sun/font/FontInstanceAdapter.cpp
-@@ -35,6 +35,8 @@
- 
- #include "FontInstanceAdapter.h"
- 
-+U_NAMESPACE_BEGIN
-+
- FontInstanceAdapter::FontInstanceAdapter(JNIEnv *theEnv,
-                                          jobject theFont2D,
-                                          jobject theFontStrike,
-@@ -337,3 +339,5 @@ float FontInstanceAdapter::euclidianDistance(float a, float b)
- 
-     return root;
- }
-+
-+U_NAMESPACE_END
 diff --git a/jdk/src/share/native/sun/font/FontInstanceAdapter.h b/jdk/src/share/native/sun/font/FontInstanceAdapter.h
 index 8d2ee3073a02a5369d170a3ff0db09acbba5debe..a1f5853bb076df8d163e12b0ad85912768f57949 100644
 --- a/jdk/src/share/native/sun/font/FontInstanceAdapter.h

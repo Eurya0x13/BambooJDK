@@ -71,7 +71,7 @@ def main():
         classes.mkdir()
         sources = ["AndroidCheck", "NetworkCheck", "NioInterruptCheck", "DirectoryCheck", "FontCheck", "DnsCheck", "JpegCheck",
                    "Inet6InjectedCheck", "AwtLoadFailureCheck", "DirectoryErrorCheck", "OpenFilesCheck", "ProxyCheck",
-                   "LauncherExitCheck", "ImagingCheck"]
+                   "LauncherExitCheck", "ImagingCheck", "FontLayoutCacheCheck"]
         subprocess.run([java/"javac", "--release", "8", "-d", classes,
                         *[ROOT/"tests"/(name+".java") for name in sources]], check=True)
         jar = Path(tmp) / "test.jar"
@@ -125,7 +125,7 @@ def main():
                           ("NioInterruptCheck",), ("DirectoryCheck",),
                           ("DnsCheck", args.srv_name) if args.srv_name else ("DnsCheck",)]
                 if v == "8":
-                    probes.extend((("OpenFilesCheck",), ("ImagingCheck",)))
+                    probes.extend((("OpenFilesCheck",), ("ImagingCheck",), ("FontLayoutCacheCheck",)))
                 if args.host_ip:
                     probes.append(("NetworkCheck", args.phone_interface, args.host_ip, str(server.getsockname()[1])))
                 else:
