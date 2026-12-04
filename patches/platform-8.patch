@@ -199,7 +199,23 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    warning("No monotonic clock was available - timed services may " \
            "be adversely affected if the time-of-day clock changes");
  }
-@@ -1784,6 +1813,9 @@
+@@ -1734,6 +1763,7 @@
+   return false;
+ }
+ 
++#ifndef __ANDROID__
+ struct _address_to_library_name {
+   address addr;          // input : memory address
+   size_t  buflen;        //         size of fname
+@@ -1778,12 +1808,17 @@
+   return 0;
+ }
+ 
++#endif // !__ANDROID__
++
+ bool os::dll_address_to_library_name(address addr, char* buf,
+                                      int buflen, int* offset) {
+   // buf is not optional, but offset is optional
    assert(buf != NULL, "sanity check");
  
    Dl_info dlinfo;
@@ -209,7 +225,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    struct _address_to_library_name data;
  
    // There is a bug in old glibc dladdr() implementation that it could resolve
-@@ -1802,6 +1834,7 @@
+@@ -1802,6 +1837,7 @@
       if (offset) *offset = addr - data.base;
       return true;
    }
@@ -217,7 +233,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    if (dladdr((void*)addr, &dlinfo) != 0) {
      if (dlinfo.dli_fname != NULL) {
        jio_snprintf(buf, buflen, "%s", dlinfo.dli_fname);
-@@ -1814,6 +1847,30 @@
+@@ -1814,6 +1850,30 @@
  
    buf[0] = '\0';
    if (offset) *offset = -1;
@@ -248,7 +264,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    return false;
  }
  
-@@ -2173,12 +2230,14 @@
+@@ -2173,12 +2233,14 @@
      while (fgets(line, sizeof(line), procmapsFile) != NULL) {
        u8 base, top, offset, inode;
        char permissions[5];
@@ -267,7 +283,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  
        // Filter by device id '00:00' so that we only get file system mapped files.
        if (strcmp(device, "00:00") != 0) {
-@@ -2433,6 +2492,19 @@
+@@ -2433,6 +2495,19 @@
                  CAST_FROM_FN_PTR(address, os::jvm_path),
                  dli_fname, sizeof(dli_fname), NULL);
    assert(ret, "cannot locate libjvm");
@@ -287,7 +303,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    char *rp = NULL;
    if (ret && dli_fname[0] != '\0') {
      rp = realpath(dli_fname, buf);
-@@ -2491,7 +2563,7 @@
+@@ -2491,7 +2566,7 @@
        }
      }
    }
@@ -296,7 +312,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    strncpy(saved_jvm_path, buf, MAXPATHLEN);
  }
  
-@@ -2986,7 +3058,11 @@
+@@ -2986,7 +3061,11 @@
  // Handle request to load libnuma symbol version 1.1 (API v1). If it fails
  // load symbol from base version instead.
  void* os::Linux::libnuma_dlsym(void* handle, const char *name) {
@@ -308,7 +324,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    if (f == NULL) {
      f = dlsym(handle, name);
    }
-@@ -2996,7 +3072,11 @@
+@@ -2996,7 +3075,11 @@
  // Handle request to load libnuma symbol version 1.2 (API v2) only.
  // Return NULL if the symbol is not defined in this particular version.
  void* os::Linux::libnuma_v2_dlsym(void* handle, const char* name) {
@@ -320,7 +336,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  }
  
  bool os::Linux::libnuma_init() {
-@@ -3010,6 +3090,11 @@
+@@ -3010,6 +3093,11 @@
  
    if (sched_getcpu() != -1) { // Does it work?
      void *handle = dlopen("libnuma.so.1", RTLD_LAZY);
@@ -332,7 +348,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
      if (handle != NULL) {
        set_numa_node_to_cpus(CAST_TO_FN_PTR(numa_node_to_cpus_func_t,
                                             libnuma_dlsym(handle, "numa_node_to_cpus")));
-@@ -3605,6 +3690,13 @@
+@@ -3605,6 +3693,13 @@
      UseHugeTLBFS = false;
    }
  
@@ -346,7 +362,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    return UseSHM;
  }
  
-@@ -3636,6 +3728,7 @@
+@@ -3636,6 +3731,7 @@
  #define SHM_HUGETLB 04000
  #endif
  
@@ -354,7 +370,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  #define shm_warning_format(format, ...)              \
    do {                                               \
      if (UseLargePages &&                             \
-@@ -3727,8 +3820,10 @@
+@@ -3727,8 +3823,10 @@
      return shmat_at_address(shmid, NULL);
    }
  }
@@ -365,7 +381,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
    // "exec" is passed in but not used.  Creating the shared image for
    // the code cache doesn't have an SHM_X executable permission to check.
    assert(UseLargePages && UseSHM, "only for SHM large pages");
-@@ -3771,6 +3866,10 @@
+@@ -3771,6 +3869,10 @@
    shmctl(shmid, IPC_RMID, NULL);
  
    return addr;
@@ -376,7 +392,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  }
  
  static void warn_on_large_pages_failure(char* req_addr, size_t bytes, int error) {
-@@ -3934,8 +4033,13 @@
+@@ -3934,8 +4036,13 @@
  }
  
  bool os::Linux::release_memory_special_shm(char* base, size_t bytes) {
@@ -390,7 +406,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  }
  
  bool os::Linux::release_memory_special_huge_tlbfs(char* base, size_t bytes) {
-@@ -5541,6 +5645,7 @@
+@@ -5541,6 +5648,7 @@
    return true;
  }
  
@@ -398,7 +414,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  int local_vsnprintf(char* buf, size_t count, const char* format, va_list args) {
    return ::vsnprintf(buf, count, format, args);
  }
-@@ -5570,6 +5675,12 @@
+@@ -5570,6 +5678,12 @@
  #ifndef O_DELETE
  #define O_DELETE 0x10000
  #endif
@@ -411,7 +427,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  
  // Open a file. Unlink the file immediately after open returns
  // if the specified oflag has the O_DELETE flag set.
-@@ -5642,7 +5753,10 @@
+@@ -5642,7 +5756,10 @@
    return fd;
  }
  
@@ -423,7 +439,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  // create binary file, rewriting existing file if required
  int os::create_binary_file(const char* path, bool rewrite_existing) {
    int oflags = O_WRONLY | O_CREAT;
-@@ -5876,7 +5990,11 @@
+@@ -5876,7 +5993,11 @@
  // Linux doesn't yet have a (official) notion of processor sets,
  // so just return the system wide load average.
  int os::loadavg(double loadavg[], int nelem) {
@@ -435,7 +451,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  }
  
  void os::pause() {
-@@ -6402,7 +6520,11 @@
+@@ -6402,7 +6523,11 @@
    } else if (pid == 0) {
      // child process
  
