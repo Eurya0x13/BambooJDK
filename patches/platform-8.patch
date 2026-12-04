@@ -1905,6 +1905,24 @@ diff --git a/jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c b/jdk/src
  
  static g_proxy_resolver_get_default_func* g_proxy_resolver_get_default = NULL;
  static g_proxy_resolver_lookup_func* g_proxy_resolver_lookup = NULL;
+@@ -124,7 +126,7 @@
+ static int use_gproxyResolver = 0;
+ static int use_gconf = 0;
+ 
+-#define CHECK_NULL(X) { if ((X) == NULL) fprintf (stderr,"JNI errror at line %d\n", __LINE__); }
++#define CHECK_PROXY_NULL(X) { if ((X) == NULL) fprintf (stderr,"JNI errror at line %d\n", __LINE__); }
+ 
+ 
+ static int initGConf() {
+@@ -303,7 +305,7 @@
+             }
+         }
+         if (use_proxy) {
+-            CHECK_NULL(type_proxy);
++            CHECK_PROXY_NULL(type_proxy);
+             jhost = (*env)->NewStringUTF(env, phost);
+             isa = (*env)->CallStaticObjectMethod(env, isaddr_class, isaddr_createUnresolvedID, jhost, pport);
+             proxy = (*env)->NewObject(env, proxy_class, proxy_ctrID, type_proxy, isa);
 @@ -415,8 +417,8 @@
                      if (conn && !error) {
                          const char* phost = NULL;
@@ -1916,6 +1934,69 @@ diff --git a/jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c b/jdk/src
                          if (phost && pport > 0) {
                              jobject type_proxy = NULL;
                              jstring jhost = NULL;
+@@ -428,13 +430,13 @@
+ 
+                             type_proxy = (*env)->GetStaticObjectField(env,
+                                     ptype_class, ptype_ID);
+-                            CHECK_NULL(type_proxy);
++                            CHECK_PROXY_NULL(type_proxy);
+                             jhost = (*env)->NewStringUTF(env, phost);
+-                            CHECK_NULL(jhost);
++                            CHECK_PROXY_NULL(jhost);
+                             isa = (*env)->CallStaticObjectMethod(env,
+                                     isaddr_class, isaddr_createUnresolvedID,
+                                     jhost, pport);
+-                            CHECK_NULL(isa);
++                            CHECK_PROXY_NULL(isa);
+                             objProxy = (*env)->NewObject(env, proxy_class,
+                                     proxy_ctrID, type_proxy, isa);
+                         }
+@@ -450,28 +452,28 @@
+ 
+ static void initJavaClass(JNIEnv *env) {
+     jclass cls = NULL;
+-    CHECK_NULL(cls = (*env)->FindClass(env,"java/net/Proxy"));
++    CHECK_PROXY_NULL(cls = (*env)->FindClass(env,"java/net/Proxy"));
+     proxy_class = (*env)->NewGlobalRef(env, cls);
+-    CHECK_NULL(cls = (*env)->FindClass(env,"java/net/Proxy$Type"));
++    CHECK_PROXY_NULL(cls = (*env)->FindClass(env,"java/net/Proxy$Type"));
+     ptype_class = (*env)->NewGlobalRef(env, cls);
+-    CHECK_NULL(cls = (*env)->FindClass(env, "java/net/InetSocketAddress"));
++    CHECK_PROXY_NULL(cls = (*env)->FindClass(env, "java/net/InetSocketAddress"));
+     isaddr_class = (*env)->NewGlobalRef(env, cls);
+     proxy_ctrID = (*env)->GetMethodID(env, proxy_class, "<init>",
+             "(Ljava/net/Proxy$Type;Ljava/net/SocketAddress;)V");
+-    CHECK_NULL(proxy_ctrID);
++    CHECK_PROXY_NULL(proxy_ctrID);
+     pr_no_proxyID = (*env)->GetStaticFieldID(env, proxy_class, "NO_PROXY",
+             "Ljava/net/Proxy;");
+-    CHECK_NULL(pr_no_proxyID);
++    CHECK_PROXY_NULL(pr_no_proxyID);
+     ptype_httpID = (*env)->GetStaticFieldID(env, ptype_class, "HTTP",
+             "Ljava/net/Proxy$Type;");
+-    CHECK_NULL(ptype_httpID);
++    CHECK_PROXY_NULL(ptype_httpID);
+     ptype_socksID = (*env)->GetStaticFieldID(env, ptype_class, "SOCKS",
+             "Ljava/net/Proxy$Type;");
+-    CHECK_NULL(ptype_socksID);
++    CHECK_PROXY_NULL(ptype_socksID);
+     isaddr_createUnresolvedID = (*env)->GetStaticMethodID(env, isaddr_class,
+             "createUnresolved",
+             "(Ljava/lang/String;I)Ljava/net/InetSocketAddress;");
+-    CHECK_NULL(isaddr_createUnresolvedID);
++    CHECK_PROXY_NULL(isaddr_createUnresolvedID);
+ }
+ 
+ 
+@@ -530,7 +532,7 @@
+     }
+ 
+     if (proxy == NULL) {
+-        CHECK_NULL(proxy = (*env)->GetStaticObjectField(env, proxy_class,
++        CHECK_PROXY_NULL(proxy = (*env)->GetStaticObjectField(env, proxy_class,
+                                                         pr_no_proxyID));
+     }
+     return proxy;
 diff --git a/jdk/src/share/native/common/jni_util.h b/jdk/src/share/native/common/jni_util.h
 --- a/jdk/src/share/native/common/jni_util.h
 +++ b/jdk/src/share/native/common/jni_util.h
