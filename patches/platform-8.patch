@@ -2443,3 +2443,33 @@ index 0000000000000000000000000000000000000000..4f56ecbc628aa1a0928417a83773efca
 +    free(current);
 +  }
 +}
+diff --git a/jdk/src/share/bin/defines.h b/jdk/src/share/bin/defines.h
+--- a/jdk/src/share/bin/defines.h
++++ b/jdk/src/share/bin/defines.h
+@@ -48,6 +48,7 @@
+ #ifdef JAVA_ARGS
+ static const char* const_progname = "java";
+ static const char* const_jargs[] = JAVA_ARGS;
++static const jboolean const_has_jargs = JNI_TRUE;
+ /*
+  * ApplicationHome is prepended to each of these entries; the resulting
+  * strings are concatenated (separated by PATH_SEPARATOR) and used as the
+@@ -64,6 +65,7 @@
+ static char* const_progname = NULL;
+ #endif
+ static const char** const_jargs = NULL;
++static const jboolean const_has_jargs = JNI_FALSE;
+ static const char** const_appclasspath = NULL;
+ #endif /* JAVA_ARGS */
+ 
+diff --git a/jdk/src/share/bin/main.c b/jdk/src/share/bin/main.c
+--- a/jdk/src/share/bin/main.c
++++ b/jdk/src/share/bin/main.c
+@@ -129,6 +129,6 @@
+                    DOT_VERSION,
+                    (const_progname != NULL) ? const_progname : *margv,
+                    (const_launcher != NULL) ? const_launcher : *margv,
+-                   (const_jargs != NULL) ? JNI_TRUE : JNI_FALSE,
++                   const_has_jargs,
+                    const_cpwildcard, const_javaw, const_ergo_class);
+ }
