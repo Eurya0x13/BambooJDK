@@ -70,7 +70,7 @@ def main():
         classes = Path(tmp) / "classes"
         classes.mkdir()
         sources = ["AndroidCheck", "NetworkCheck", "NioInterruptCheck", "DirectoryCheck", "FontCheck", "DnsCheck", "JpegCheck",
-                   "Inet6InjectedCheck", "AwtLoadFailureCheck", "DirectoryErrorCheck"]
+                   "Inet6InjectedCheck", "AwtLoadFailureCheck", "DirectoryErrorCheck", "OpenFilesCheck"]
         subprocess.run([java/"javac", "--release", "8", "-d", classes,
                         *[ROOT/"tests"/(name+".java") for name in sources]], check=True)
         jar = Path(tmp) / "test.jar"
@@ -114,6 +114,8 @@ def main():
                            str(args.require_heap_tags).lower()), ("FontCheck",), ("JpegCheck",),
                           ("NioInterruptCheck",), ("DirectoryCheck",),
                           ("DnsCheck", args.srv_name) if args.srv_name else ("DnsCheck",)]
+                if v == "8":
+                    probes.append(("OpenFilesCheck",))
                 if args.host_ip:
                     probes.append(("NetworkCheck", args.phone_interface, args.host_ip, str(server.getsockname()[1])))
                 else:

@@ -66203,10 +66203,9 @@ index 64284bc6e9eaf5a2d101ac640301698f6d67f9a3..2c65790d2b759a20982345becf8acee2
      awt->FreeDrawingSurface = awt_FreeDrawingSurface;
      if (awt->version >= JAWT_VERSION_1_4) {
 diff --git a/jdk/src/solaris/native/sun/management/OperatingSystemImpl.c b/jdk/src/solaris/native/sun/management/OperatingSystemImpl.c
-index 2da0c15e4c2a4eef1dab30a521ed1e9613d7300e..4bc64c703b31cabaa675bfc977fce8a5c58714af 100644
 --- a/jdk/src/solaris/native/sun/management/OperatingSystemImpl.c
 +++ b/jdk/src/solaris/native/sun/management/OperatingSystemImpl.c
-@@ -70,7 +70,9 @@ static jlong page_size = 0;
+@@ -70,12 +70,15 @@
  /* This gets us the new structured proc interfaces of 5.6 & later */
  /* - see comment in <sys/procfs.h> */
  #define _STRUCTURED_PROC 1
@@ -66216,6 +66215,13 @@ index 2da0c15e4c2a4eef1dab30a521ed1e9613d7300e..4bc64c703b31cabaa675bfc977fce8a5
  
  #endif /* _ALLBSD_SOURCE */
  
+ static struct dirent* read_dir(DIR* dirp, struct dirent* entry) {
+-#ifdef __solaris__
++#if defined(__solaris__) || defined(__ANDROID__)
++    (void)entry;
+     struct dirent* dbuf = readdir(dirp);
+     return dbuf;
+ #else /* __linux__ || _ALLBSD_SOURCE */
 diff --git a/jdk/src/solaris/native/sun/nio/ch/DatagramDispatcher.c b/jdk/src/solaris/native/sun/nio/ch/DatagramDispatcher.c
 index f9f2391d8622660b02f2743e38185511f9cc792c..4c31c5b67cf6f315e6217977c981cd73e2c9de6a 100644
 --- a/jdk/src/solaris/native/sun/nio/ch/DatagramDispatcher.c
