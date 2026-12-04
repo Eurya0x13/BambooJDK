@@ -2517,3 +2517,21 @@ diff --git a/jdk/src/share/bin/parse_manifest.c b/jdk/src/share/bin/parse_manife
      p = buffer;
      /*
       * Read the END Header, which is the starting point for ZIP files.
+@@ -577,7 +577,7 @@
+     info->jre_version = NULL;
+     info->jre_restrict_search = 0;
+     info->splashscreen_image_file_name = NULL;
+-    if (rc = find_file(fd, &entry, manifest_name) != 0) {
++    if (find_file(fd, &entry, manifest_name) != 0) {
+         close(fd);
+         return (-2);
+     }
+@@ -677,7 +677,7 @@
+         return (-1);
+     }
+ 
+-    if (rc = find_file(fd, &entry, manifest_name) != 0) {
++    if (find_file(fd, &entry, manifest_name) != 0) {
+         close(fd);
+         return (-2);
+     }
