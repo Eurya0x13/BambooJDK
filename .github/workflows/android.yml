@@ -68,6 +68,9 @@ jobs:
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/jpeg_huffman.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
+      - name: Check Java 8 GSS pointer format
+        if: matrix.java == 8 && matrix.arch == 'aarch64'
+        run: python3 tests/gss_format.py .build/cache/jdk8.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: jre${{ matrix.java }}-android-${{ matrix.archive_arch }}

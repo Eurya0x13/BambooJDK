@@ -180,7 +180,7 @@ def native_members(major, arch, base, jdk, freetype, net, net_path, work, strip,
             raise ValueError("Java 25 SIMD stub exports changed")
         replacements[Path("lib/libsimdsort.so")] = simd
     # These libraries contain platform fixes even if a baseline is already aligned.
-    rebuilt = {"libjava.so", "libjvm.so", "libawt.so", "libjpeg.so", "libjavajpeg.so"}
+    rebuilt = {"libjava.so", "libjvm.so", "libawt.so", "libjpeg.so", "libjavajpeg.so", "libj2gss.so"}
     if major == "25":
         rebuilt.add("libfontmanager.so")
     for original in sorted(base.rglob("*")):

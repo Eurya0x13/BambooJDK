@@ -1749,3 +1749,24 @@ diff --git a/jdk/src/share/native/sun/awt/image/jpeg/jdphuff.c b/jdk/src/share/n
  
  #endif /* AVOID_TABLES */
  
+diff --git a/jdk/src/share/native/sun/security/jgss/wrapper/NativeUtil.h b/jdk/src/share/native/sun/security/jgss/wrapper/NativeUtil.h
+--- a/jdk/src/share/native/sun/security/jgss/wrapper/NativeUtil.h
++++ b/jdk/src/share/native/sun/security/jgss/wrapper/NativeUtil.h
+@@ -26,7 +26,7 @@
+ #include <jni.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#if _MSC_VER >= 1800
++#if !defined(_MSC_VER) || _MSC_VER >= 1800
+ # include <inttypes.h>
+ #endif
+ #include "gssapi.h"
+@@ -94,7 +94,7 @@
+   #define TRACE3(s, p1, p2, p3) { if (JGSS_DEBUG) { printf("[GSSLibStub:%d] "s"\n", __LINE__, p1, p2, p3); fflush(stdout); }}
+ 
+   // Visual Studio 2010-2012 doesn't provide inttypes.h so provide appropriate definitions here.
+-  #if _MSC_VER < 1800
++  #if defined(_MSC_VER) && _MSC_VER < 1800
+   #ifdef _LP64
+   #define PRIuPTR       "I64u"
+   #else
