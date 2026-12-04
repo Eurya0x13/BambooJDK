@@ -69,11 +69,15 @@ def main():
         java = Path(os.environ["JAVA_HOME"]) / "bin"
         classes = Path(tmp) / "classes"
         classes.mkdir()
-        sources = ["AndroidCheck", "NetworkCheck", "FontCheck", "DnsCheck"]
+        sources = ["AndroidCheck", "NetworkCheck", "FontCheck", "DnsCheck", "Inet6InjectedCheck"]
         subprocess.run([java/"javac", "--release", "8", "-d", classes,
                         *[ROOT/"tests"/(name+".java") for name in sources]], check=True)
         jar = Path(tmp) / "test.jar"
         subprocess.run([java/"jar", "cf", jar, "-C", classes, "."], check=True)
+        shim = Path(tmp) / "libreachability-test.so"
+        if "8" in args.majors:
+            subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384",
+                            ROOT/"tests/reachability_shim.c", "-ldl", "-o", shim], check=True)
         stage = read(app("mktemp", "-d", "cache/bamboojdk.XXXXXXXX"))
         stage = read(app("realpath",stage))
         try:
@@ -81,6 +85,8 @@ def main():
             jar_dest = stage+"/test.jar"
             processor = libs + "/libbamboo_java_processor.so"
             files = [jar, clock]
+            if "8" in args.majors:
+                files.append(shim)
             if args.processor:
                 files.append(args.processor)
                 processor = stage + "/" + args.processor.name
@@ -113,6 +119,17 @@ def main():
                     if not any(line.startswith("PASS Java ") for line in result.splitlines()):
                         raise RuntimeError("Probe did not complete: "+result)
                     print(result, flush=True)
+                if v == "8":
+                    for socket_error, expected in ((0, "true"), (111, "true"), (113, "false")):
+                        result = read(app("env", "LD_LIBRARY_PATH="+libs,
+                                          "LD_PRELOAD="+stage+"/"+shim.name,
+                                          "BAMBOO_TEST_SO_ERROR="+str(socket_error),
+                                          "timeout", "35", *prefix, processor, home, libs,
+                                          stage, jar_dest, "Inet6InjectedCheck", expected))
+                        if (f"TEST injected SO_ERROR={socket_error}" not in result or
+                                f"PASS Inet6Address.isReachable={expected}" not in result):
+                            raise RuntimeError("IPv6 reachability probe did not complete: "+result)
+                        print(result, flush=True)
         finally:
             subprocess.run(app("rm","-rf",stage),check=True)
 
