@@ -386,20 +386,28 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  }
  
  bool os::Linux::release_memory_special_huge_tlbfs(char* base, size_t bytes) {
-@@ -5571,6 +5675,12 @@
+@@ -5541,6 +5645,7 @@
+   return true;
+ }
+ 
++ATTRIBUTE_PRINTF(3, 0)
+ int local_vsnprintf(char* buf, size_t count, const char* format, va_list args) {
+   return ::vsnprintf(buf, count, format, args);
+ }
+@@ -5570,6 +5675,12 @@
+ #ifndef O_DELETE
  #define O_DELETE 0x10000
  #endif
- 
++
 +#ifdef __ANDROID__
 +int open64(const char* pathName, int flags, int mode) {
 +  return ::open(pathName, flags, mode);
 +}
 +#endif //__ANDROID__
-+
+ 
  // Open a file. Unlink the file immediately after open returns
  // if the specified oflag has the O_DELETE flag set.
- // O_DELETE is used only in j2se/src/share/native/java/util/zip/ZipFile.c
-@@ -5642,7 +5752,10 @@
+@@ -5642,7 +5753,10 @@
    return fd;
  }
  
@@ -411,7 +419,7 @@ diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_l
  // create binary file, rewriting existing file if required
  int os::create_binary_file(const char* path, bool rewrite_existing) {
    int oflags = O_WRONLY | O_CREAT;
-@@ -5876,7 +5989,11 @@
+@@ -5876,7 +5990,11 @@
  // Linux doesn't yet have a (official) notion of processor sets,
  // so just return the system wide load average.
  int os::loadavg(double loadavg[], int nelem) {
