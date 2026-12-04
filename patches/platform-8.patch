@@ -21,10 +21,14 @@ index 7341ddf87f9cb51399647331b06956cebc11cfda..e77bc5bdb642cf03cc700797f2d1dc88
  
  int MachCallRuntimeNode::ret_addr_offset() {
 diff --git a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp b/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp
-index 4725e16c494562198da79d49a6c784c3db6dc726..1e85464ae7a467a70b76f2e0fdae7c0da1b6d737 100644
 --- a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp
 +++ b/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp
-@@ -30,6 +30,9 @@
+@@ -1,4 +1,3 @@
+-/*
+ /*
+  * Copyright (c) 2013, Red Hat Inc.
+  * Copyright (c) 1997, 2012, Oracle and/or its affiliates.
+@@ -30,6 +29,9 @@
  #include "precompiled.hpp"
  #include "asm/assembler.hpp"
  #include "asm/assembler.inline.hpp"
@@ -34,7 +38,7 @@ index 4725e16c494562198da79d49a6c784c3db6dc726..1e85464ae7a467a70b76f2e0fdae7c0d
  #include "interpreter/interpreter.hpp"
  
  #include "compiler/disassembler.hpp"
-@@ -782,10 +785,11 @@ void MacroAssembler::c2bool(Register x) {
+@@ -782,10 +784,11 @@
  
  address MacroAssembler::ic_call(address entry) {
    RelocationHolder rh = virtual_call_Relocation::spec(pc());
@@ -49,7 +53,7 @@ index 4725e16c494562198da79d49a6c784c3db6dc726..1e85464ae7a467a70b76f2e0fdae7c0d
    return trampoline_call(Address(entry, rh));
  }
  
-@@ -1427,6 +1431,9 @@ void MacroAssembler::null_check(Register reg, int offset) {
+@@ -1427,6 +1430,9 @@
  // public methods
  
  void MacroAssembler::mov(Register r, Address dest) {
@@ -59,7 +63,7 @@ index 4725e16c494562198da79d49a6c784c3db6dc726..1e85464ae7a467a70b76f2e0fdae7c0d
    code_section()->relocate(pc(), dest.rspec());
    u_int64_t imm64 = (u_int64_t)dest.target();
    movptr(r, imm64);
-@@ -4006,6 +4013,9 @@ address MacroAssembler::read_polling_page(Register r, relocInfo::relocType rtype
+@@ -4006,6 +4012,9 @@
  }
  
  void MacroAssembler::adrp(Register reg1, const Address &dest, unsigned long &byte_offset) {
