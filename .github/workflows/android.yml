@@ -11,6 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         java: [8, 17, 21, 25]
+        arch: [aarch64, x86_64]
+        include:
+          - arch: aarch64
+            archive_arch: arm64
+          - arch: x86_64
+            archive_arch: x86_64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -26,7 +32,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf build-essential clang zip unzip libcups2-dev libfontconfig1-dev libxt-dev libxtst-dev libxrandr-dev libxrender-dev libxext-dev
+          sudo apt-get install -y autoconf build-essential clang zip unzip libasound2-dev libcups2-dev libfontconfig1-dev libxt-dev libxtst-dev libxrandr-dev libxrender-dev libxext-dev
       - name: Install Java 8 legacy compiler
         if: matrix.java == 8
         run: |
@@ -46,13 +52,15 @@ jobs:
       - name: Build runtime and record checksum
         env:
           MAJOR: ${{ matrix.java }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          python3 tools/build.py "$MAJOR"
+          python3 tools/build.py "$MAJOR" --arch "$ARCH"
+          if [[ "$ARCH" == aarch64 ]]; then ARCH=arm64; fi
           cd dist
-          sha256sum "jre$MAJOR-android-arm64.tar.xz" > SHA256SUMS
+          sha256sum "jre$MAJOR-android-$ARCH.tar.xz" > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: jre${{ matrix.java }}-android-arm64
+          name: jre${{ matrix.java }}-android-${{ matrix.archive_arch }}
           path: dist/
           if-no-files-found: error
           compression-level: 0

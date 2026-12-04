@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--serial", required=True)
+    p.add_argument("--arch", choices=("arm64", "x86_64"), default="arm64")
     p.add_argument("--host-ip", help="link-local IPv6 address on the test host (without a zone)")
     p.add_argument("--host-interface")
     p.add_argument("--phone-interface", default="wlan0")
@@ -26,6 +27,7 @@ def main():
     p.add_argument("--dist", type=Path, default=ROOT / "dist")
     p.add_argument("--processor", type=Path, help="stage a local build of BambooLauncher's Java processor")
     p.add_argument("--require-heap-tags", action="store_true", help="require tagged native allocations inside HotSpot")
+    p.add_argument("--srv-name", help="also resolve a live SRV record using Android's default network")
     p.add_argument("--majors", nargs="+", choices=("8","17","21","25"), default=["8","17","21","25"])
     args = p.parse_args()
     if bool(args.host_ip) != bool(args.host_interface):
@@ -51,7 +53,7 @@ def main():
                 except OSError:
                     pass
     apk = read([*adb, shlex.join(["pm", "path", args.package])]).splitlines()[0].removeprefix("package:")
-    libs = str(Path(apk).parent / "lib/arm64")
+    libs = str(Path(apk).parent / "lib" / args.arch)
     listener = socket.socket(socket.AF_INET6) if args.host_ip else nullcontext()
     with tempfile.TemporaryDirectory() as tmp, listener as server:
         if args.host_ip:
@@ -61,12 +63,17 @@ def main():
         zone = read([*adb, "getprop persist.sys.timezone"])
         locale = read([*adb, "getprop persist.sys.locale"]) or read([*adb, "getprop ro.product.locale"])
         clock = Path(tmp) / "libcheckclock.so"
-        compiler = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+        target = "aarch64" if args.arch == "arm64" else "x86_64"
+        compiler = Path(os.environ["ANDROID_NDK_HOME"]) / f"toolchains/llvm/prebuilt/linux-x86_64/bin/{target}-linux-android29-clang"
         subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384", ROOT/"tests/clock.c", "-o", clock], check=True)
         java = Path(os.environ["JAVA_HOME"]) / "bin"
-        subprocess.run([java/"javac", "--release", "8", "-d", tmp, ROOT/"tests/NetworkCheck.java", ROOT/"tests/AndroidCheck.java"], check=True)
+        classes = Path(tmp) / "classes"
+        classes.mkdir()
+        sources = ["AndroidCheck", "NetworkCheck", "FontCheck", "DnsCheck"]
+        subprocess.run([java/"javac", "--release", "8", "-d", classes,
+                        *[ROOT/"tests"/(name+".java") for name in sources]], check=True)
         jar = Path(tmp) / "test.jar"
-        subprocess.run([java/"jar", "cf", jar, "-C", tmp, "NetworkCheck.class", "-C", tmp, "AndroidCheck.class"], check=True)
+        subprocess.run([java/"jar", "cf", jar, "-C", classes, "."], check=True)
         stage = read(app("mktemp", "-d", "cache/bamboojdk.XXXXXXXX"))
         stage = read(app("realpath",stage))
         try:
@@ -83,22 +90,25 @@ def main():
             for v in args.majors:
                 home = stage + "/java-" + v
                 subprocess.run(app("mkdir",home),check=True)
-                with lzma.open(args.dist/f"jre{v}-android-arm64.tar.xz","rb") as archive:
+                with lzma.open(args.dist/f"jre{v}-android-{args.arch}.tar.xz","rb") as archive:
                     with subprocess.Popen(app("tar","xzf","-","-C",home), stdin=subprocess.PIPE) as proc:
                         with gzip.GzipFile(fileobj=proc.stdin,mode="wb",compresslevel=1) as gz:
                             shutil.copyfileobj(archive,gz,1024*1024)
                         proc.stdin.close()
                         if proc.wait():
                             raise RuntimeError("Could not stage Java "+v)
-                ld = ":".join(["/system/lib64", libs, home+"/lib",home+"/lib/server",home+"/lib/aarch64",home+"/lib/aarch64/server"])
                 probes = [("AndroidCheck", stage+"/"+clock.name, zone, locale, args.phone_interface,
-                           str(args.require_heap_tags).lower())]
+                           str(args.require_heap_tags).lower()), ("FontCheck",),
+                          ("DnsCheck", args.srv_name) if args.srv_name else ("DnsCheck",)]
                 if args.host_ip:
                     probes.append(("NetworkCheck", args.phone_interface, args.host_ip, str(server.getsockname()[1])))
                 else:
                     probes.append(("NetworkCheck", args.phone_interface))
                 for probe in probes:
-                    result = read(app("env", "LD_LIBRARY_PATH="+ld, "timeout", "35", "/system/bin/linker64",
+                    # The installed processor is an APK executable. Only a temporary
+                    # test processor needs the linker to run from the app cache.
+                    prefix = ["/system/bin/linker64"] if args.processor else []
+                    result = read(app("env", "LD_LIBRARY_PATH="+libs, "timeout", "35", *prefix,
                                       processor, home, libs, stage, jar_dest, *probe))
                     if not any(line.startswith("PASS Java ") for line in result.splitlines()):
                         raise RuntimeError("Probe did not complete: "+result)

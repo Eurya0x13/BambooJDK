@@ -1,4 +1,5 @@
 import java.net.NetworkInterface;
+import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -60,10 +61,23 @@ public class AndroidCheck {
         byte[] mac = net.getHardwareAddress();
         check(mac == null || mac.length > 0, "empty hardware address");
         Path file = Files.createTempFile("竹", ".tmp");
-        Files.delete(file);
+        try {
+            FileStore expected = Files.getFileStore(file);
+            boolean found = false;
+            for (FileStore store : file.getFileSystem().getFileStores()) {
+                if (store.equals(expected)) {
+                    check(store.getTotalSpace() > 0, "app file store has no capacity");
+                    found = true;
+                    break;
+                }
+            }
+            check(found, "app file store missing from mount enumeration");
+        } finally {
+            Files.delete(file);
+        }
         Process child = new ProcessBuilder("/system/bin/sh", "-c", "exit 17").start();
         check(child.waitFor() == 17, "child exit status");
         System.out.println("PASS Java " + System.getProperty("java.version") + " - monotonic clock, "
-                + zone + ", " + locale.toLanguageTag() + ", MAC, UTF-8 filename, child process, heap tags " + tagged);
+                + zone + ", " + locale.toLanguageTag() + ", MAC, UTF-8 filename, file stores, child process, heap tags " + tagged);
     }
 }

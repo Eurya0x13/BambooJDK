@@ -635,6 +635,24 @@ index c951b1186aa71a41a576a03642b98e688f107b1e..653c6ebe5fd8270694443147800855cc
  
  BUILD_LIBRARIES += $(BUILD_LIBINSTRUMENT)
  
+diff --git a/jdk/src/solaris/classes/sun/nio/fs/LinuxFileSystem.java b/jdk/src/solaris/classes/sun/nio/fs/LinuxFileSystem.java
+index cfd83963b2bce8e9bafac7b4e39b6b5e386617a7..a545792b333ba381c282d1c4371a0deb7d42f758 100644
+--- a/jdk/src/solaris/classes/sun/nio/fs/LinuxFileSystem.java
++++ b/jdk/src/solaris/classes/sun/nio/fs/LinuxFileSystem.java
+@@ -114,11 +114,11 @@ class LinuxFileSystem extends UnixFileSystem {
+     }
+ 
+     /**
+-     * Returns object to iterate over the mount entries in /etc/mtab
++     * Returns the mount entries visible in the Android process's mount namespace.
+      */
+     @Override
+     List<UnixMountEntry> getMountEntries() {
+-        return getMountEntries("/etc/mtab");
++        return getMountEntries("/proc/self/mounts");
+     }
+ 
+ 
 diff --git a/jdk/src/solaris/native/java/lang/java_props_md.c b/jdk/src/solaris/native/java/lang/java_props_md.c
 index b03bd6ac8f1047300beb845bd3f9b14b6821638a..b297af89ed507c823d26da303e89e29ac1a1a821 100644
 --- a/jdk/src/solaris/native/java/lang/java_props_md.c
@@ -700,3 +718,155 @@ index 4a094a36df21609169e2976b3763b82a5d729fda..f9f8cea889483ec12464a693703c6828
          tz = getPlatformTimeZoneID();
          freetz = tz;
      }
+diff --git a/jdk/src/share/classes/com/sun/jndi/dns/DnsClient.java b/jdk/src/share/classes/com/sun/jndi/dns/DnsClient.java
+index b1237499bdfe3f55a7d75e59238e40e77c54ef72..cc5bb1333a58b4e02044d90b5dfdd5e7d5c77903 100644
+--- a/jdk/src/share/classes/com/sun/jndi/dns/DnsClient.java
++++ b/jdk/src/share/classes/com/sun/jndi/dns/DnsClient.java
+@@ -37,6 +37,7 @@ import java.util.Collections;
+ import java.util.Map;
+ import java.util.HashMap;
+ 
++import sun.net.dns.AndroidDns;
+ import sun.security.jca.JCAUtil;
+ 
+ // Some of this code began life as part of sun.javaos.net.DnsClient
+@@ -112,6 +113,9 @@ public class DnsClient {
+ 
+         for (int i = 0; i < servers.length; i++) {
+ 
++            // An empty endpoint keeps the InetAddress null for the Android resolver.
++            if (servers[i].isEmpty()) continue;
++
+             // Is optional port given?
+             int colon = servers[i].indexOf(':',
+                                            servers[i].indexOf(']') + 1);
+@@ -238,7 +242,7 @@ public class DnsClient {
+                             // provided the truncated message.
+                             for (int j = 0; j < servers.length; j++) {
+                                 int ij = (i + j) % servers.length;
+-                                if (doNotRetry[ij]) {
++                                if (doNotRetry[ij] || servers[ij] == null) {
+                                     continue;
+                                 }
+                                 try {
+@@ -393,6 +397,15 @@ public class DnsClient {
+                                      int port, int retry, int xid)
+             throws IOException, NamingException {
+ 
++        if (server == null) {
++            byte[] answer = AndroidDns.query(pkt.getData(), timeout, retry, () -> reqs.containsKey(xid));
++            // Android handles TCP fallback and restores the request ID in its response.
++            if (new Header(answer, answer.length).truncated || !isMatchResponse(answer, xid)) {
++                throw new CommunicationException("Incomplete or mismatched Android DNS answer");
++            }
++            return answer;
++        }
++
+         int minTimeout = 50; // msec after which there are no retries.
+ 
+         synchronized (udpSocketLock) {
+@@ -583,6 +596,7 @@ public class DnsClient {
+ 
+                 // Retrieve the original query
+                 ResourceRecord query = reqs.get(xid);
++                if (query == null) return false;  // client closed during the query
+                 int qtype = query.getType();
+                 int qclass = query.getRrclass();
+                 DnsName qname = query.getName();
+diff --git a/jdk/src/share/classes/com/sun/jndi/dns/DnsContextFactory.java b/jdk/src/share/classes/com/sun/jndi/dns/DnsContextFactory.java
+index 587d9b236d52c3d4a4dd71118905fb59ce22b56c..5b20d2c500b4c4f21b30a40d1edb5b6776a06f92 100644
+--- a/jdk/src/share/classes/com/sun/jndi/dns/DnsContextFactory.java
++++ b/jdk/src/share/classes/com/sun/jndi/dns/DnsContextFactory.java
+@@ -35,6 +35,7 @@ import javax.naming.*;
+ import javax.naming.spi.*;
+ 
+ import com.sun.jndi.toolkit.url.UrlUtil;
++import sun.net.dns.AndroidDns;
+ import sun.net.dns.ResolverConfiguration;       // available since 1.4.1
+ 
+ 
+@@ -90,6 +91,7 @@ public class DnsContextFactory implements InitialContextFactory {
+      * Public for use by product test suite.
+      */
+     public static boolean platformServersAvailable() {
++        if (AndroidDns.useSystemResolver()) return true;
+         return !filterNameServers(
+                     ResolverConfiguration.open().nameservers(), true
+                 ).isEmpty();
+@@ -142,7 +144,12 @@ public class DnsContextFactory implements InitialContextFactory {
+             int port = urls[i].getPort();
+ 
+             if (server == null && port < 0) {
+-                // No server or port given, so look to underlying platform.
++                // An empty endpoint selects Android's network-aware resolver at query time.
++                if (AndroidDns.useSystemResolver()) {
++                    servers.add("");
++                    continue;
++                }
++                // An explicitly configured resolv.conf retains its original behavior.
+                 // ResolverConfiguration does some limited caching, so the
+                 // following is reasonably efficient even if called rapid-fire.
+                 List<String> platformServers = filterNameServers(
+@@ -203,7 +210,9 @@ public class DnsContextFactory implements InitialContextFactory {
+             if (i > 0) {
+                 buf.append(' ');
+             }
+-            buf.append("dns://").append(servers[i]).append(path);
++            buf.append("dns:");
++            if (!servers[i].isEmpty()) buf.append("//").append(servers[i]);
++            buf.append(path);
+         }
+         return buf.toString();
+     }
+diff --git a/jdk/src/share/classes/sun/font/CompositeFont.java b/jdk/src/share/classes/sun/font/CompositeFont.java
+index f219ea45149bc04974b04f0935ff10bfd1a05d11..a28e2f87f7e7b1343afa4a03d88d3a6ef38f584e 100644
+--- a/jdk/src/share/classes/sun/font/CompositeFont.java
++++ b/jdk/src/share/classes/sun/font/CompositeFont.java
+@@ -48,6 +48,7 @@ public final class CompositeFont extends Font2D {
+      */
+     private PhysicalFont[] components;
+     int numSlots;
++    private AndroidFontFallback.Face[] androidFaces;
+     int numMetricsSlots;
+     int[] exclusionRanges;
+     int[] maxIndices;
+@@ -152,6 +153,17 @@ public final class CompositeFont extends Font2D {
+         } else {
+             familyName = fullName;
+         }
++
++        androidFaces = AndroidFontFallback.forLogicalFont(familyName, style, 254 - numSlots);
++        if (androidFaces.length > 0) {
++            int first = numSlots;
++            numSlots += androidFaces.length;
++            components = java.util.Arrays.copyOf(components, numSlots);
++            if (componentNames != null) componentNames = java.util.Arrays.copyOf(componentNames, numSlots);
++            if (componentFileNames != null) componentFileNames = java.util.Arrays.copyOf(componentFileNames, numSlots);
++            deferredInitialisation = java.util.Arrays.copyOf(deferredInitialisation, numSlots);
++            java.util.Arrays.fill(deferredInitialisation, first, numSlots, true);
++        }
+     }
+ 
+     /*
+@@ -188,6 +200,7 @@ public final class CompositeFont extends Font2D {
+ 
+         numMetricsSlots = 1; /* Only the physical Font */
+         numSlots = compFont.numSlots+1;
++        androidFaces = compFont.androidFaces;
+ 
+         /* Ugly though it is, we synchronize here on the FontManager class
+          * because it is the lock used to do deferred initialisation.
+@@ -268,6 +281,13 @@ public final class CompositeFont extends Font2D {
+          */
+         SunFontManager fm = SunFontManager.getInstance();
+         synchronized (fm) {
++            int first = androidFaces == null ? numSlots : numSlots - androidFaces.length;
++            if (slot >= first) {
++                PhysicalFont face = androidFaces[slot - first].open();
++                components[slot] = face != null ? face : fm.getDefaultPhysicalFont();
++                deferredInitialisation[slot] = false;
++                return;
++            }
+             if (componentNames == null) {
+                 componentNames = new String[numSlots];
+             }

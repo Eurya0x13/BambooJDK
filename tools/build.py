@@ -75,14 +75,15 @@ def symbols(nm, path):
             if line.split()[1] not in ("A", "a")}
 
 
-def build(major, work, source, runtime, ndk, java):
+def build(major, arch, work, source, runtime, ndk, java):
     source_dirs, include_dirs = layout(major)
     src = work / "src"
     extract_sources(source, src, source_dirs + include_dirs)
     base = work / "base"
     with tarfile.open(runtime, "r:xz") as tar:
         tar.extractall(base, filter="data")
-    lib = base / ("lib/aarch64" if major == "8" else "lib")
+    java_arch = "amd64" if arch == "x86_64" else arch
+    lib = base / (f"lib/{java_arch}" if major == "8" else "lib")
     sources = [p for d in source_dirs for p in sorted((src / d).glob("*.c"))
                if p.name != "bsd_close.c"]
     netdir = next(p.parent for p in sources if p.name == "NetworkInterface.c")
@@ -101,9 +102,9 @@ def build(major, work, source, runtime, ndk, java):
     command(java / "javac", *EXPORTS, "-d", inc, ROOT / "tools/JniHeaders.java")
     command(java / "java", *EXPORTS, "-cp", inc, "JniHeaders", base, inc, *sorted(classes))
     tools = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin"
-    cc = tools / "aarch64-linux-android29-clang"
+    cc = tools / f"{arch}-linux-android29-clang"
     includes = [src / d for d in source_dirs + include_dirs] + [ROOT / "src", inc]
-    flags = ["-O2", "-fPIC", "-D_GNU_SOURCE", "-DLINUX", "-D_LP64=1", "-DARCHPROPNAME=\"aarch64\"",
+    flags = ["-O2", "-fPIC", "-D_GNU_SOURCE", "-DLINUX", "-D_LP64=1", f'-DARCHPROPNAME="{java_arch}"',
              "-DMACRO_MEMSYS_OPS", "-include", "netinet/in.h"]
     objects = [work / (p.stem + ".o") for p in sources]
     def compile_one(pair):
@@ -126,13 +127,13 @@ def build(major, work, source, runtime, ndk, java):
     return so, original.relative_to(base)
 
 
-def load_alignment(path):
+def load_alignment(path, arch="aarch64"):
     """Return the usable ELF segment alignment (including GNU RELRO), or None for data."""
     with path.open("rb") as f:
         header = f.read(64)
         if header[:4] != b"\x7fELF":
             return None
-        if header[4:6] != b"\x02\x01" or struct.unpack_from("<H", header, 18)[0] != 183:
+        if header[4:6] != b"\x02\x01" or struct.unpack_from("<H", header, 18)[0] != {"aarch64": 183, "x86_64": 62}[arch]:
             raise ValueError(f"Unexpected ELF architecture: {path}")
         offset, = struct.unpack_from("<Q", header, 32)
         size, count = struct.unpack_from("<HH", header, 54)
@@ -160,17 +161,38 @@ def load_alignment(path):
         return min(alignments)
 
 
-def native_members(base, jdk, freetype, net, net_path, work, strip):
+def native_members(major, arch, base, jdk, freetype, net, net_path, work, strip, ndk):
     replacements = {net_path: net}
+    if major == "25" and arch == "x86_64":
+        # The pinned x86_64 archive contains an ARM64 headless XAWT stub.
+        stub = work / "libawt_xawt.so"
+        cc = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android29-clang"
+        command(cc, "-shared", "-fPIC", "-Wl,-soname,libawt_xawt.so,-z,defs,-z,max-page-size=16384",
+                "-o", stub, ROOT / "src/android_xawt_stub.c")
+        if symbols(ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm", stub) != symbols(ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm", base / "lib/libawt_xawt.so"):
+            raise ValueError("Java 25 XAWT stub exports changed")
+        replacements[Path("lib/libawt_xawt.so")] = stub
+        # Clang builds omit libsimdsort. The pinned image ships an empty stub.
+        simd = work / "libsimdsort.so"
+        command(cc, "-shared", "-fPIC", "-Wl,-soname,libsimdsort.so,-z,max-page-size=16384",
+                "-x", "c", "/dev/null", "-o", simd)
+        if symbols(ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm", simd) != symbols(ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm", base / "lib/libsimdsort.so"):
+            raise ValueError("Java 25 SIMD stub exports changed")
+        replacements[Path("lib/libsimdsort.so")] = simd
+    rebuilt = {"libjava.so", "libjvm.so"}
+    if major == "25":
+        rebuilt.add("libfontmanager.so")
     for original in sorted(base.rglob("*")):
         if original.is_symlink() or not original.is_file():
             continue
         rel = original.relative_to(base)
-        align = load_alignment(original)
-        if align is None or rel == net_path:
+        if rel in replacements:
+            continue
+        align = load_alignment(original, arch)
+        if align is None:
             continue
         # Retain compatible baseline members, including the Java 25 XAWT stub.
-        if align >= 16384 and original.name not in ("libjava.so", "libjvm.so"):
+        if align >= 16384 and original.name not in rebuilt:
             continue
         candidate = freetype if original.name == "libfreetype.so" else jdk / rel
         if not candidate.is_file():
@@ -180,9 +202,54 @@ def native_members(base, jdk, freetype, net, net_path, work, strip):
         command(strip, "--strip-unneeded", "-o", dest, candidate)
         replacements[rel] = dest
     for rel, path in replacements.items():
-        if (load_alignment(path) or 0) < 16384:
+        if (load_alignment(path, arch) or 0) < 16384:
             raise ValueError(f"Runtime member is not 16 KiB compatible: {rel}")
     return replacements
+
+
+def class_library(major, work, jdk, java):
+    # Keep the pinned class library. Only copy classes emitted for the changed sources.
+    selected = {
+        "java.base": ["sun/net/dns/AndroidDns", "sun/nio/fs/LinuxFileSystem"],
+        "java.desktop": ["sun/font/AndroidFontFallback", "sun/font/CompositeFont"],
+        # Packet and Tcp are top-level classes defined in DnsClient.java.
+        "jdk.naming.dns": ["com/sun/jndi/dns/" + name for name in (
+            "DnsClient", "DnsContextFactory", "Packet", "Tcp")],
+    }
+    classes = work / "classes"
+    for module, names in selected.items():
+        compiled = jdk / "classes" if major == "8" else jdk / "modules" / module
+        staging = classes if major == "8" else classes / module
+        for name in names:
+            outer = compiled / (name + ".class")
+            dest = staging / Path(name).parent
+            dest.mkdir(parents=True, exist_ok=True)
+            for file in [outer, *outer.parent.glob(outer.stem + "$*.class")]:
+                shutil.copyfile(file, dest / file.name)
+
+    if major == "8":
+        rel = Path("lib/rt.jar")
+        output = work / rel.name
+        shutil.copyfile(work / "base" / rel, output)
+        command(java / "jar", "uf", output, "-C", classes, ".")
+    else:
+        rel = Path("lib/modules")
+        output = work / rel.name
+        command(java / "java", "--add-modules=jdk.jlink",
+                "--add-exports=java.base/jdk.internal.jimage=ALL-UNNAMED",
+                "--add-exports=jdk.jlink/jdk.tools.jlink.internal=ALL-UNNAMED",
+                ROOT / "tools/PatchModules.java", work / "base" / rel, classes, output)
+    return rel, output
+
+
+def build_dns_library(work, ndk, arch):
+    cc = ndk / f"toolchains/llvm/prebuilt/linux-x86_64/bin/{arch}-linux-android29-clang"
+    output = work / "libbamboodns.so"
+    command(cc, "-O2", "-shared", "-fPIC", f"-Wl,-soname,{output.name},-z,defs,-z,max-page-size=16384",
+            "-o", output, ROOT / "src/android_dns.c", "-landroid")
+    if (load_alignment(output, arch) or 0) < 16384:
+        raise ValueError("libbamboodns.so is not 16 KiB compatible")
+    return output
 
 
 def package(runtime, replacements, output, additions=None):
@@ -213,6 +280,7 @@ def package(runtime, replacements, output, additions=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("major", choices=PINS)
+    parser.add_argument("--arch", choices=("aarch64", "x86_64"), default="aarch64")
     parser.add_argument("--cache", type=Path, default=ROOT / ".build/cache")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
@@ -222,30 +290,37 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     v = args.major
     pins = PINS[v]
+    arch = args.arch
+    archive_arch = "arm64" if arch == "aarch64" else arch
     source = cache / f"jdk{v}.tar.gz"
-    runtime = cache / f"jre{v}-android-arm64.tar.xz"
+    runtime = cache / f"jre{v}-android-{archive_arch}.tar.xz"
     fetch(f"https://codeload.github.com/openjdk/jdk{v}u/tar.gz/{pins['openjdk'][:12]}", source, pins["source_sha256"])
-    fetch(f"https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre{v}/{runtime.name}", runtime, pins["aamc_sha256"])
+    fetch(f"https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre{v}/{runtime.name}", runtime, pins["aamc_sha256" if arch == "aarch64" else "aamc_x86_64_sha256"])
     freetype = cache / "freetype-2.10.0.tar.gz"
     fetch("https://download.savannah.gnu.org/releases/freetype/freetype-2.10.0.tar.gz",
           freetype, "955e17244e9b38adb0c98df66abb50467312e6bb70eac07e49ce6bd1a20e809a")
     with tempfile.TemporaryDirectory(dir=out, prefix=f".jdk{v}-") as temp:
         work = Path(temp)
-        so, rel = build(v, work, source, runtime, Path(os.environ["ANDROID_NDK_HOME"]).resolve(),
-                        Path(os.environ["JAVA_HOME"]).resolve() / "bin")
+        ndk = Path(os.environ["ANDROID_NDK_HOME"]).resolve()
+        java = Path(os.environ["JAVA_HOME"]).resolve() / "bin"
+        so, rel = build(v, arch, work, source, runtime, ndk, java)
         result = work / runtime.name
-        command("bash", ROOT / "tools/build-platform.sh", v, work, source, freetype)
+        command("bash", ROOT / "tools/build-platform.sh", v, work, source, freetype, arch)
         jdk = work / "openjdk/build/bamboo/jdk"
-        strip = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
-        replacements = native_members(work / "base", jdk, work / "ft/lib/libfreetype.so", so, rel, work, strip)
-        additions = {Path("FREETYPE-LICENSE.txt"): work / "freetype/docs/FTL.TXT"}
+        strip = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+        replacements = native_members(v, arch, work / "base", jdk, work / "ft/lib/libfreetype.so", so, rel, work, strip, ndk)
+        class_path, image = class_library(v, work, jdk, java)
+        replacements[class_path] = image
+        dns = build_dns_library(work, ndk, arch)
+        additions = {rel.parent / dns.name: dns, Path("FREETYPE-LICENSE.txt"): work / "freetype/docs/FTL.TXT"}
         if v == "8":
             # libfontmanager.so depends on this soname, which the baseline omits.
             font = work / "libfreetype.so"
             command(strip, "--strip-unneeded", "-o", font, work / "ft/lib/libfreetype.so")
-            if (load_alignment(font) or 0) < 16384:
+            if (load_alignment(font, arch) or 0) < 16384:
                 raise ValueError("Java 8 FreeType is not 16 KiB compatible")
-            additions[Path("lib/aarch64/libfreetype.so")] = font
+            java_arch = "amd64" if arch == "x86_64" else arch
+            additions[Path(f"lib/{java_arch}/libfreetype.so")] = font
         package(runtime, replacements, result, additions)
         print(digest(result), result.name, flush=True)
         os.replace(result, out / result.name)

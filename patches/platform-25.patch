@@ -30,6 +30,22 @@ index a2fbae9c43c6941fde77c399372172c52b698e00..57d1776d3ed0e338cfb9c36f162a0a8c
  
    if test "x$TOOLCHAIN_TYPE" = xmicrosoft; then
      REPRODUCIBLE_CFLAGS="-experimental:deterministic"
+diff --git a/make/modules/java.desktop/lib/ClientLibraries.gmk b/make/modules/java.desktop/lib/ClientLibraries.gmk
+index c9eb87fa7c4021f1f69a77fe3fe1005bcad95cb2..fef2854eaa8ee13387a29b28549e24f19b6806be 100644
+--- a/make/modules/java.desktop/lib/ClientLibraries.gmk
++++ b/make/modules/java.desktop/lib/ClientLibraries.gmk
+@@ -386,6 +386,11 @@ endif
+ 
+ LIBFONTMANAGER_CFLAGS += $(X_CFLAGS) -DLE_STANDALONE -DHEADLESS
+ 
++ifeq ($(call isTargetOs, linux)+$(ENABLE_HEADLESS_ONLY), true+true)
++  # Resolve AWT font symbols at load time in the headless runtime.
++  LIBFONTMANAGER_JDK_LIBS += libawt_headless
++endif
++
+ # LDFLAGS clarification:
+ #   Filter relevant linker flags disallowing unresolved symbols as we cannot
+ #   build-time decide to which library to link against (libawt_headless or
 diff --git a/src/hotspot/cpu/aarch64/aarch64.ad b/src/hotspot/cpu/aarch64/aarch64.ad
 index 48ed893f2a6f6da6aa94375bece3b36c3e41b178..a93a05dec952f412dc19b8d26061a0c89d1759a2 100644
 --- a/src/hotspot/cpu/aarch64/aarch64.ad
@@ -98,6 +114,24 @@ index 6576a180d1f599c09edf7a5b95f50164a50395ba..10bd1a516755de65e01ba459c36448c7
    relocInfo::relocType rtype = dest.rspec().reloc()->type();
    uint64_t low_page = (uint64_t)CodeCache::low_bound() >> 12;
    uint64_t high_page = (uint64_t)(CodeCache::high_bound()-1) >> 12;
+diff --git a/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java b/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java
+index 44e957f54fb0649342adb621498893360a15c5d9..806c7d7b13f25c3dfd48dd8afac6dd1dc70aca5a 100644
+--- a/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java
++++ b/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java
+@@ -120,11 +120,11 @@ class LinuxFileSystem extends UnixFileSystem {
+     }
+ 
+     /**
+-     * Returns object to iterate over the mount entries in /etc/mtab
++     * Returns the mount entries visible in the Android process's mount namespace.
+      */
+     @Override
+     List<UnixMountEntry> getMountEntries() {
+-        return getMountEntries("/etc/mtab");
++        return getMountEntries("/proc/self/mounts");
+     }
+ 
+     @Override
 diff --git a/src/java.base/unix/native/libjava/TimeZone_md.c b/src/java.base/unix/native/libjava/TimeZone_md.c
 index bc2ed500d6047c4fd72341596aa83631cc91d5a7..59f9e8981cb65a095d6df7fe9761a2b81c254a14 100644
 --- a/src/java.base/unix/native/libjava/TimeZone_md.c
@@ -251,3 +285,155 @@ index 30d0ca67652b87f168bbd8348e1cd286fb43ccee..1539902f3201d091b33e6af842f120d6
      /* Query the locale set for the category */
  
  #ifdef MACOSX
+diff --git a/src/jdk.naming.dns/share/classes/com/sun/jndi/dns/DnsClient.java b/src/jdk.naming.dns/share/classes/com/sun/jndi/dns/DnsClient.java
+index 3d55186bac8825b4b28a853fc59886a8797399b3..ddcb8682bfcd7d9d015d4dea99e8d38b1cc27742 100644
+--- a/src/jdk.naming.dns/share/classes/com/sun/jndi/dns/DnsClient.java
++++ b/src/jdk.naming.dns/share/classes/com/sun/jndi/dns/DnsClient.java
+@@ -57,6 +57,7 @@ import java.util.concurrent.locks.ReentrantLock;
+ import java.util.stream.IntStream;
+ 
+ import jdk.internal.ref.CleanerFactory;
++import sun.net.dns.AndroidDns;
+ import sun.security.jca.JCAUtil;
+ 
+ // Some of this code began life as part of sun.javaos.net.DnsClient
+@@ -137,6 +138,9 @@ public class DnsClient {
+ 
+         for (int i = 0; i < servers.length; i++) {
+ 
++            // An empty endpoint keeps the InetAddress null for the Android resolver.
++            if (servers[i].isEmpty()) continue;
++
+             // Is optional port given?
+             int colon = servers[i].indexOf(':',
+                                            servers[i].indexOf(']') + 1);
+@@ -279,7 +283,7 @@ public class DnsClient {
+                             ;
+                             for (int j = 0; j < servers.length; j++) {
+                                 int ij = (i + j) % servers.length;
+-                                if (doNotRetry[ij]) {
++                                if (doNotRetry[ij] || servers[ij] == null) {
+                                     continue;
+                                 }
+                                 try {
+@@ -459,6 +463,15 @@ public class DnsClient {
+                               boolean unfulfilledOnly)
+             throws IOException, NamingException {
+ 
++        if (server == null) {
++            byte[] answer = AndroidDns.query(pkt.getData(), timeout, retry, () -> reqs.containsKey(xid));
++            // Android handles TCP fallback and restores the request ID in its response.
++            if (new Header(answer, answer.length).truncated || !isMatchResponse(answer, xid)) {
++                throw new CommunicationException("Incomplete or mismatched Android DNS answer");
++            }
++            return answer;
++        }
++
+         udpChannelLock.lock();
+ 
+ 
+@@ -708,6 +721,7 @@ public class DnsClient {
+ 
+                 // Retrieve the original query
+                 ResourceRecord query = reqs.get(xid);
++                if (query == null) return false;  // client closed during the query
+                 int qtype = query.getType();
+                 int qclass = query.getRrclass();
+                 DnsName qname = query.getName();
+diff --git a/src/jdk.naming.dns/share/classes/com/sun/jndi/dns/DnsContextFactory.java b/src/jdk.naming.dns/share/classes/com/sun/jndi/dns/DnsContextFactory.java
+index 645fac074e55570137c068a3a136b8265010c5b0..d671cfcfe48d73fdd4b314a4aed01120beee8503 100644
+--- a/src/jdk.naming.dns/share/classes/com/sun/jndi/dns/DnsContextFactory.java
++++ b/src/jdk.naming.dns/share/classes/com/sun/jndi/dns/DnsContextFactory.java
+@@ -35,6 +35,7 @@ import javax.naming.*;
+ import javax.naming.spi.*;
+ 
+ import com.sun.jndi.toolkit.url.UrlUtil;
++import sun.net.dns.AndroidDns;
+ import sun.net.dns.ResolverConfiguration;       // available since 1.4.1
+ 
+ 
+@@ -90,6 +91,7 @@ public class DnsContextFactory implements InitialContextFactory {
+      * Public for use by product test suite.
+      */
+     public static boolean platformServersAvailable() {
++        if (AndroidDns.useSystemResolver()) return true;
+         return !ResolverConfiguration
+                 .open().nameservers().isEmpty();
+     }
+@@ -141,7 +143,12 @@ public class DnsContextFactory implements InitialContextFactory {
+             int port = urls[i].getPort();
+ 
+             if (server == null && port < 0) {
+-                // No server or port given, so look to underlying platform.
++                // An empty endpoint selects Android's network-aware resolver at query time.
++                if (AndroidDns.useSystemResolver()) {
++                    servers.add("");
++                    continue;
++                }
++                // An explicitly configured resolv.conf retains its original behavior.
+                 // ResolverConfiguration does some limited caching, so the
+                 // following is reasonably efficient even if called rapid-fire.
+                 List<String> platformServers =
+@@ -202,7 +209,9 @@ public class DnsContextFactory implements InitialContextFactory {
+             if (i > 0) {
+                 sb.append(' ');
+             }
+-            sb.append("dns://").append(servers[i]).append(path);
++            sb.append("dns:");
++            if (!servers[i].isEmpty()) sb.append("//").append(servers[i]);
++            sb.append(path);
+         }
+         return sb.toString();
+     }
+diff --git a/src/java.desktop/share/classes/sun/font/CompositeFont.java b/src/java.desktop/share/classes/sun/font/CompositeFont.java
+index 8feb96a29482ba52ba663e5d9177b3d325595d86..28d1b87c09ec11272b1cf32431ea8911804ca007 100644
+--- a/src/java.desktop/share/classes/sun/font/CompositeFont.java
++++ b/src/java.desktop/share/classes/sun/font/CompositeFont.java
+@@ -48,6 +48,7 @@ public final class CompositeFont extends Font2D {
+      */
+     private PhysicalFont[] components;
+     int numSlots;
++    private AndroidFontFallback.Face[] androidFaces;
+     int numMetricsSlots;
+     int[] exclusionRanges;
+     int[] maxIndices;
+@@ -152,6 +153,17 @@ public final class CompositeFont extends Font2D {
+         } else {
+             familyName = fullName;
+         }
++
++        androidFaces = AndroidFontFallback.forLogicalFont(familyName, style, 254 - numSlots);
++        if (androidFaces.length > 0) {
++            int first = numSlots;
++            numSlots += androidFaces.length;
++            components = java.util.Arrays.copyOf(components, numSlots);
++            if (componentNames != null) componentNames = java.util.Arrays.copyOf(componentNames, numSlots);
++            if (componentFileNames != null) componentFileNames = java.util.Arrays.copyOf(componentFileNames, numSlots);
++            deferredInitialisation = java.util.Arrays.copyOf(deferredInitialisation, numSlots);
++            java.util.Arrays.fill(deferredInitialisation, first, numSlots, true);
++        }
+     }
+ 
+     /*
+@@ -188,6 +200,7 @@ public final class CompositeFont extends Font2D {
+ 
+         numMetricsSlots = 1; /* Only the physical Font */
+         numSlots = compFont.numSlots+1;
++        androidFaces = compFont.androidFaces;
+ 
+         /* Ugly though it is, we synchronize here on the FontManager class
+          * because it is the lock used to do deferred initialisation.
+@@ -268,6 +281,13 @@ public final class CompositeFont extends Font2D {
+          */
+         SunFontManager fm = SunFontManager.getInstance();
+         synchronized (fm) {
++            int first = androidFaces == null ? numSlots : numSlots - androidFaces.length;
++            if (slot >= first) {
++                PhysicalFont face = androidFaces[slot - first].open();
++                components[slot] = face != null ? face : fm.getDefaultPhysicalFont();
++                deferredInitialisation[slot] = false;
++                return;
++            }
+             if (componentNames == null) {
+                 componentNames = new String[numSlots];
+             }
