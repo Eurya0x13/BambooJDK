@@ -71,7 +71,7 @@ def main():
         classes.mkdir()
         sources = ["AndroidCheck", "NetworkCheck", "NioInterruptCheck", "DirectoryCheck", "FontCheck", "DnsCheck", "JpegCheck",
                    "Inet6InjectedCheck", "AwtLoadFailureCheck", "DirectoryErrorCheck", "OpenFilesCheck", "ProxyCheck",
-                   "LauncherExitCheck"]
+                   "LauncherExitCheck", "ImagingCheck"]
         subprocess.run([java/"javac", "--release", "8", "-d", classes,
                         *[ROOT/"tests"/(name+".java") for name in sources]], check=True)
         jar = Path(tmp) / "test.jar"
@@ -125,7 +125,7 @@ def main():
                           ("NioInterruptCheck",), ("DirectoryCheck",),
                           ("DnsCheck", args.srv_name) if args.srv_name else ("DnsCheck",)]
                 if v == "8":
-                    probes.append(("OpenFilesCheck",))
+                    probes.extend((("OpenFilesCheck",), ("ImagingCheck",)))
                 if args.host_ip:
                     probes.append(("NetworkCheck", args.phone_interface, args.host_ip, str(server.getsockname()[1])))
                 else:
@@ -138,6 +138,14 @@ def main():
                                       processor, home, libs, stage, jar_dest, *probe))
                     if not any(line.startswith("PASS Java ") for line in result.splitlines()):
                         raise RuntimeError("Probe did not complete: "+result)
+                    print(result, flush=True)
+                if v != "8":
+                    result = read(app("env", "LD_LIBRARY_PATH="+libs,
+                                      "JAVA_TOOL_OPTIONS=--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED",
+                                      "timeout", "35", *prefix, processor, home, libs,
+                                      stage, jar_dest, "ImagingCheck"))
+                    if result.count("native imaging operation ") != 3:
+                        raise RuntimeError("Native imaging probe did not complete: "+result)
                     print(result, flush=True)
                 if v == "8":
                     for socket_error, expected in ((0, "true"), (111, "true"), (113, "false")):

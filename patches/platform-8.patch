@@ -1978,3 +1978,98 @@ diff --git a/jdk/src/share/native/java/net/net_util.c b/jdk/src/share/native/jav
              setInetAddress_family(env, iaObj, IPv6);
              JNU_CHECK_EXCEPTION_RETURN(env, NULL);
              scope = getScopeID(him);
+diff --git a/jdk/src/share/native/sun/awt/medialib/awt_ImagingLib.c b/jdk/src/share/native/sun/awt/medialib/awt_ImagingLib.c
+--- a/jdk/src/share/native/sun/awt/medialib/awt_ImagingLib.c
++++ b/jdk/src/share/native/sun/awt/medialib/awt_ImagingLib.c
+@@ -99,6 +99,15 @@
+     NULL, // placeholder for j2d_mlib_ImageCreateStruct
+     NULL, // placeholder for j2d_mlib_ImageDelete
+ };
++
++typedef mlib_status (*MlibConvolveFn)(mlib_image *, const mlib_image *, const mlib_s32 *,
++                                      mlib_s32, mlib_s32, mlib_s32, mlib_s32,
++                                      mlib_s32, mlib_s32, mlib_edge);
++typedef mlib_status (*MlibAffineFn)(mlib_image *, const mlib_image *, const mlib_d64 *,
++                                    mlib_filter, mlib_edge);
++typedef mlib_status (*MlibLookupFn)(mlib_image *, const mlib_image *, const void **);
++typedef mlib_status (*MlibConvertKernelFn)(mlib_s32 *, mlib_s32 *, const mlib_d64 *,
++                                           mlib_s32, mlib_s32, mlib_type);
+ 
+ static mlibFnS_t sMlibFns[] = {
+     {NULL, "j2d_mlib_ImageConvMxN"},
+@@ -427,7 +436,7 @@
+         return 0;
+     }
+ 
+-    if ((*sMlibFns[MLIB_CONVKERNCVT].fptr)(kdata, &scale, dkern, w, h,
++    if (((MlibConvertKernelFn)sMlibFns[MLIB_CONVKERNCVT].fptr)(kdata, &scale, dkern, w, h,
+                                     mlib_ImageGetType(src)) != MLIB_SUCCESS) {
+         freeArray(env, srcImageP, src, sdata, dstImageP, dst, ddata);
+         awt_freeParsedImage(srcImageP, TRUE);
+@@ -455,7 +464,7 @@
+     }
+ 
+     cmask = (1<<src->channels)-1;
+-    status = (*sMlibFns[MLIB_CONVMxN].fptr)(dst, src, kdata, w, h,
++    status = ((MlibConvolveFn)sMlibFns[MLIB_CONVMxN].fptr)(dst, src, kdata, w, h,
+                                (w-1)/2, (h-1)/2, scale, cmask,
+                                getMlibEdgeHint(edgeHint));
+ 
+@@ -674,7 +683,7 @@
+         return 0;
+     }
+ 
+-    if ((*sMlibFns[MLIB_CONVKERNCVT].fptr)(kdata, &scale, dkern, w, h,
++    if (((MlibConvertKernelFn)sMlibFns[MLIB_CONVKERNCVT].fptr)(kdata, &scale, dkern, w, h,
+                                     mlib_ImageGetType(src)) != MLIB_SUCCESS) {
+         freeDataArray(env, srcRasterP->jdata, src, sdata,
+                       dstRasterP->jdata, dst, ddata);
+@@ -703,7 +712,7 @@
+     }
+ 
+     cmask = (1<<src->channels)-1;
+-    status = (*sMlibFns[MLIB_CONVMxN].fptr)(dst, src, kdata, w, h,
++    status = ((MlibConvolveFn)sMlibFns[MLIB_CONVMxN].fptr)(dst, src, kdata, w, h,
+                                (w-1)/2, (h-1)/2, scale, cmask,
+                                getMlibEdgeHint(edgeHint));
+ 
+@@ -919,7 +928,7 @@
+                mlib_ImageGetWidth(dst)*mlib_ImageGetHeight(dst));
+     }
+     /* Perform the transformation */
+-    if ((status = (*sMlibFns[MLIB_AFFINE].fptr)(dst, src, mtx, filter,
++    if ((status = ((MlibAffineFn)sMlibFns[MLIB_AFFINE].fptr)(dst, src, mtx, filter,
+                                   MLIB_EDGE_SRC_EXTEND) != MLIB_SUCCESS))
+     {
+         printMedialibError(status);
+@@ -1136,7 +1145,7 @@
+     }
+ 
+     /* Perform the transformation */
+-    if ((status = (*sMlibFns[MLIB_AFFINE].fptr)(dst, src, mtx, filter,
++    if ((status = ((MlibAffineFn)sMlibFns[MLIB_AFFINE].fptr)(dst, src, mtx, filter,
+                                   MLIB_EDGE_SRC_EXTEND) != MLIB_SUCCESS))
+     {
+         printMedialibError(status);
+@@ -1494,8 +1503,8 @@
+         }
+         /* How about ddata == null? */
+     }
+-    else if ((status = (*sMlibFns[MLIB_LOOKUP].fptr)(dst, src,
+-                                      (void **)tbl) != MLIB_SUCCESS)) {
++    else if ((status = ((MlibLookupFn)sMlibFns[MLIB_LOOKUP].fptr)(dst, src,
++                                      (const void **)tbl) != MLIB_SUCCESS)) {
+         printMedialibError(status);
+         retStatus = 0;
+     }
+@@ -1732,8 +1741,8 @@
+             }
+         }
+         /* How about ddata == null? */
+-    } else if ((status = (*sMlibFns[MLIB_LOOKUP].fptr)(dst, src,
+-                                      (void **)mlib_lookupTable) != MLIB_SUCCESS)) {
++    } else if ((status = ((MlibLookupFn)sMlibFns[MLIB_LOOKUP].fptr)(dst, src,
++                                      (const void **)mlib_lookupTable) != MLIB_SUCCESS)) {
+         printMedialibError(status);
+         retStatus = 0;
+     }
