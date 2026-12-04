@@ -1832,3 +1832,24 @@ diff --git a/jdk/src/share/native/sun/awt/image/jpeg/imageioJPEG.c b/jdk/src/sha
      int i;
      if (arr != NULL) {
          for (i = 0; i < size; i++) {
+diff --git a/jdk/src/share/native/sun/font/sunFont.c b/jdk/src/share/native/sun/font/sunFont.c
+--- a/jdk/src/share/native/sun/font/sunFont.c
++++ b/jdk/src/share/native/sun/font/sunFont.c
+@@ -215,7 +215,7 @@
+      * accelerated glyph cache cells as we do in freeInt/LongMemory().
+      */
+     if (ptr != 0) {
+-        free((void*)ptr);
++        free((void*)((intptr_t)ptr));
+     }
+ }
+ 
+@@ -253,7 +253,7 @@
+     if (ptrs) {
+         for (i=0; i< len; i++) {
+             if (ptrs[i] != 0) {
+-                GlyphInfo *ginfo = (GlyphInfo *)ptrs[i];
++                GlyphInfo *ginfo = (GlyphInfo *)((intptr_t)ptrs[i]);
+                 if (ginfo->cellInfo != NULL &&
+                     ginfo->managed == MANAGED_GLYPH) {
+                     // invalidate this glyph's accelerated cache cell

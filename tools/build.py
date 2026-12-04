@@ -182,7 +182,7 @@ def native_members(major, arch, base, jdk, freetype, net, net_path, work, strip,
     # These libraries contain platform fixes even if a baseline is already aligned.
     rebuilt = {"libjava.so", "libjvm.so", "libawt.so", "libjpeg.so", "libjavajpeg.so", "libj2gss.so"}
     if major == "8":
-        rebuilt.update(("libnio.so", "libmanagement.so"))
+        rebuilt.update(("libnio.so", "libmanagement.so", "libfontmanager.so"))
     if major == "25":
         rebuilt.add("libfontmanager.so")
     for original in sorted(base.rglob("*")):
