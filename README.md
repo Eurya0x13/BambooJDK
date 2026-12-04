@@ -32,7 +32,7 @@ On the pinned Java 21 runtime, the ARM64 move sequence at a compiled virtual cal
 
 Use x86-64 Linux, Python 3.12+, bash, curl, git, GNU make and patch, autoconf, clang/clang++, a host C/C++ toolchain, zip, unzip and the X11, CUPS and fontconfig development headers. The workflow lists the Ubuntu packages. FreeType is built for the Android target. [Build workflow](.github/workflows/android.yml)
 
-Set `JAVA_HOME` to a host JDK 25 for tooling, `BOOT_JDK` to a host JDK matching the runtime major, and `ANDROID_NDK_HOME` to Android NDK 27.3.13750724. Java 8 additionally needs `ANDROID_NDK8_HOME` set to the extracted Linux x86-64 NDK r10e. Its AAMC port uses the legacy GCC toolchain for the target architecture. `JOBS` controls parallel make jobs and defaults to 4.
+Set `JAVA_HOME` to a host JDK 25 for tooling, `BOOT_JDK` to a host JDK matching the runtime major, and `ANDROID_NDK_HOME` to Android NDK 27.3.13750724. All four runtime versions use its Clang toolchain. `JOBS` controls parallel make jobs and defaults to 4.
 
 ```sh
 BOOT_JDK=/path/to/host-jdk21 python3 tools/build.py 21 --arch x86_64

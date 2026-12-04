@@ -52,30 +52,17 @@ if [[ $major == 8 ]]; then
     cp "$repo/src/android_locale.h" jdk/src/solaris/native/java/lang/
     cp "$repo/src/sun/net/dns/AndroidDns.java" jdk/src/share/classes/sun/net/dns/
     cp "$repo/src/sun/font/AndroidFontFallback.java" jdk/src/share/classes/sun/font/
-    legacy="$work/tool8"
-    legacy_arch=$arch
-    if [[ $arch == aarch64 ]]; then legacy_arch=arm64; fi
-    legacy_ndk=${ANDROID_NDK8_HOME:?set ANDROID_NDK8_HOME to NDK r10e}
-    ANDROID_NDK_ROOT="$legacy_ndk" "$legacy_ndk/build/tools/make-standalone-toolchain.sh" \
-        --arch="$legacy_arch" --platform=android-21 --install-dir="$legacy"
-    cat > "$legacy/devkit.info" <<DEVKIT
-DEVKIT_NAME="Android $arch"
-DEVKIT_TOOLCHAIN_PATH="\$DEVKIT_ROOT/$arch-linux-android/bin"
-DEVKIT_SYSROOT="\$DEVKIT_ROOT/sysroot"
-DEVKIT
-    export PATH="$legacy/bin:$PATH"
-    export CC="$legacy/bin/$arch-linux-android-gcc" CXX="$legacy/bin/$arch-linux-android-g++"
-    flags="-I$work/include -DLE_STANDALONE -D__ANDROID__"
-    bash configure "${common[@]}" --with-devkit="$legacy" --with-extra-cflags="$flags" \
-        --with-extra-cxxflags="$flags" --with-extra-ldflags="-L$work/link -Wl,-z,common-page-size=16384,-z,max-page-size=65536,--enable-new-dtags" --disable-debug-symbols
-    make CONF=bamboo JOBS="$jobs" jdk JDK_TARGET=classes
-    # r10e's API 21 libc stub omits the public property getter. Link the JDK
-    # against the API 29 stub, the minimum platform BambooLauncher supports.
-    cp "$tc/sysroot/usr/lib/$arch-linux-android/29/libc.so" "$legacy/sysroot/usr/lib/libc.so"
-    if [[ $arch == x86_64 ]]; then
-        cp "$tc/sysroot/usr/lib/$arch-linux-android/29/libc.so" "$legacy/sysroot/usr/lib64/libc.so"
-    fi
-    make CONF=bamboo JOBS="$jobs" jdk
+    flags="-I$work/include -fPIC -DHAVE_UNISTD_H -DLE_STANDALONE -D__ANDROID__ -Wno-error"
+    bash configure "${common[@]}" --with-toolchain-type=clang --with-sysroot="$tc/sysroot" \
+        --with-extra-cflags="$flags" --with-extra-cxxflags="$flags -std=gnu++11" \
+        --with-extra-ldflags="-L$work/link $page_flags -Wl,--undefined-version -static-libstdc++" \
+        --disable-debug-symbols CC="$cc" CXX="$tc/bin/$arch-linux-android29-clang++" \
+        AR="$tc/bin/llvm-ar" NM="$tc/bin/llvm-nm" STRIP="$tc/bin/llvm-strip" \
+        OBJCOPY="$tc/bin/llvm-objcopy" OBJDUMP="$tc/bin/llvm-objdump" \
+        READELF="$tc/bin/llvm-readelf" BUILD_CC=clang BUILD_CXX=clang++
+    # The Android runtime baseline does not ship the Linux serviceability agent.
+    make CONF=bamboo JOBS="$jobs" LIBCXX= BUILDLIBSAPROC= \
+        ADD_SA_BINARIES/x86= ADD_SA_BINARIES/aarch64= jdk
 else
     if [[ $arch == aarch64 ]]; then cp "$repo/src/android_aarch64.hpp" src/hotspot/cpu/aarch64/; fi
     cp "$repo/src/android_locale.h" src/java.base/unix/native/libjava/

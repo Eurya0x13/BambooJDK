@@ -70,30 +70,31 @@ index 4725e16c494562198da79d49a6c784c3db6dc726..1e85464ae7a467a70b76f2e0fdae7c0d
    unsigned long low_page = (unsigned long)CodeCache::low_bound() >> 12;
    unsigned long high_page = (unsigned long)(CodeCache::high_bound()-1) >> 12;
 diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_linux.cpp
-index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00152d90d8 100644
 --- a/hotspot/src/os/linux/vm/os_linux.cpp
 +++ b/hotspot/src/os/linux/vm/os_linux.cpp
-@@ -22,6 +22,8 @@
+@@ -21,6 +21,8 @@
+  * questions.
   *
   */
- 
-+// [TODO if need] Android SHM: use https://github.com/pelya/android-shmem
 +
++// [TODO if need] Android SHM: use https://github.com/pelya/android-shmem
+ 
  // no precompiled headers
  #include "classfile/classLoader.hpp"
- #include "classfile/systemDictionary.hpp"
-@@ -93,11 +95,17 @@
+@@ -93,17 +95,27 @@
  # include <semaphore.h>
  # include <fcntl.h>
  # include <string.h>
--# include <syscall.h>
- # include <sys/sysinfo.h>
++# include <sys/sysinfo.h>
 +#ifndef __ANDROID__
- # include <gnu/libc-version.h>
++# include <gnu/libc-version.h>
 +#endif
- # include <sys/ipc.h>
++# include <sys/ipc.h>
 +#if !defined(__ANDROID__)
-+# include <syscall.h>
+ # include <syscall.h>
+-# include <sys/sysinfo.h>
+-# include <gnu/libc-version.h>
+-# include <sys/ipc.h>
  # include <sys/shm.h>
 +#else
 +# include <sys/syscall.h>
@@ -101,18 +102,17 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  # include <link.h>
  # include <stdint.h>
  # include <inttypes.h>
-@@ -105,6 +113,10 @@
+ # include <sys/ioctl.h>
  
  PRAGMA_FORMAT_MUTE_WARNINGS_FOR_GCC
- 
++
 +#ifdef __ANDROID__
 +# define DISABLE_SHM
 +#endif
-+
+ 
  #ifndef _GNU_SOURCE
    #define _GNU_SOURCE
-   #include <sched.h>
-@@ -168,6 +180,7 @@ sigset_t SR_sigset;
+@@ -168,6 +180,7 @@
  static pthread_mutex_t dl_mutex;
  
  // Declarations
@@ -120,7 +120,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  static void unpackTime(timespec* absTime, bool isAbsolute, jlong time);
  
  // utility functions
-@@ -255,11 +268,11 @@ bool os::have_special_privileges() {
+@@ -255,11 +268,11 @@
  
  
  #ifndef SYS_gettid
@@ -134,7 +134,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
        #define SYS_gettid 224
      #else
        #ifdef __amd64__
-@@ -268,7 +281,11 @@ bool os::have_special_privileges() {
+@@ -268,7 +281,11 @@
          #ifdef __sparc__
            #define SYS_gettid 143
          #else
@@ -147,7 +147,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
          #endif
        #endif
      #endif
-@@ -595,6 +612,10 @@ void os::Linux::libpthread_init() {
+@@ -595,6 +612,10 @@
  # define _CS_GNU_LIBPTHREAD_VERSION 3
  # endif
  
@@ -158,7 +158,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    size_t n = confstr(_CS_GNU_LIBC_VERSION, NULL, 0);
    if (n > 0) {
       char *str = (char *)malloc(n, mtInternal);
-@@ -630,6 +651,7 @@ void os::Linux::libpthread_init() {
+@@ -630,6 +651,7 @@
      // glibc before 2.3.2 only has LinuxThreads.
      os::Linux::set_libpthread_version("linuxthreads");
    }
@@ -166,7 +166,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  
    if (strstr(libpthread_version(), "NPTL")) {
       os::Linux::set_is_NPTL();
-@@ -1381,13 +1403,19 @@ jlong os::javaTimeMillis() {
+@@ -1381,13 +1403,19 @@
  #endif
  
  void os::Linux::clock_init() {
@@ -187,7 +187,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    if (handle) {
      int (*clock_getres_func)(clockid_t, struct timespec*) =
             (int(*)(clockid_t, struct timespec*))dlsym(handle, "clock_getres");
-@@ -1415,6 +1443,7 @@ void os::Linux::clock_init() {
+@@ -1415,6 +1443,7 @@
        }
      }
    }
@@ -195,7 +195,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    warning("No monotonic clock was available - timed services may " \
            "be adversely affected if the time-of-day clock changes");
  }
-@@ -1784,6 +1813,9 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+@@ -1784,6 +1813,9 @@
    assert(buf != NULL, "sanity check");
  
    Dl_info dlinfo;
@@ -205,7 +205,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    struct _address_to_library_name data;
  
    // There is a bug in old glibc dladdr() implementation that it could resolve
-@@ -1802,6 +1834,7 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+@@ -1802,6 +1834,7 @@
       if (offset) *offset = addr - data.base;
       return true;
    }
@@ -213,10 +213,13 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    if (dladdr((void*)addr, &dlinfo) != 0) {
      if (dlinfo.dli_fname != NULL) {
        jio_snprintf(buf, buflen, "%s", dlinfo.dli_fname);
-@@ -1817,6 +1850,30 @@ bool os::dll_address_to_library_name(address addr, char* buf,
-   return false;
- }
+@@ -1814,6 +1847,30 @@
  
+   buf[0] = '\0';
+   if (offset) *offset = -1;
++  return false;
++}
++
 +static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen) {
 +  FILE *fp = fopen("/proc/self/maps", "r");
 +  assert(fp, "Failed to open /proc/self/maps");
@@ -238,13 +241,29 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
 +  }
 +
 +  fclose(fp);
-+  return false;
-+}
-+
-   // Loads .dll/.so and
-   // in case of error it checks if .dll/.so was built for the
-   // same architecture as Hotspot is running on
-@@ -2433,6 +2490,19 @@ void os::jvm_path(char *buf, jint buflen) {
+   return false;
+ }
+ 
+@@ -2173,12 +2230,14 @@
+     while (fgets(line, sizeof(line), procmapsFile) != NULL) {
+       u8 base, top, offset, inode;
+       char permissions[5];
+-      char device[6];
+-      char name[PATH_MAX + 1];
++      char device[18];
++      char name[PATH_MAX + 100];
+ 
+       // Parse fields from line
+-      sscanf(line, UINT64_FORMAT_X "-" UINT64_FORMAT_X " %4s " UINT64_FORMAT_X " %7s " INT64_FORMAT " %s",
+-             &base, &top, permissions, &offset, device, &inode, name);
++      if (sscanf(line, UINT64_FORMAT_X "-" UINT64_FORMAT_X " %4s " UINT64_FORMAT_X " %17s " INT64_FORMAT " %s",
++                 &base, &top, permissions, &offset, device, &inode, name) != 7) {
++        continue;
++      }
+ 
+       // Filter by device id '00:00' so that we only get file system mapped files.
+       if (strcmp(device, "00:00") != 0) {
+@@ -2433,6 +2492,19 @@
                  CAST_FROM_FN_PTR(address, os::jvm_path),
                  dli_fname, sizeof(dli_fname), NULL);
    assert(ret, "cannot locate libjvm");
@@ -264,7 +283,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    char *rp = NULL;
    if (ret && dli_fname[0] != '\0') {
      rp = realpath(dli_fname, buf);
-@@ -2491,7 +2561,7 @@ void os::jvm_path(char *buf, jint buflen) {
+@@ -2491,7 +2563,7 @@
        }
      }
    }
@@ -273,7 +292,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    strncpy(saved_jvm_path, buf, MAXPATHLEN);
  }
  
-@@ -2986,7 +3056,11 @@ extern "C" JNIEXPORT int fork1() { return fork(); }
+@@ -2986,7 +3058,11 @@
  // Handle request to load libnuma symbol version 1.1 (API v1). If it fails
  // load symbol from base version instead.
  void* os::Linux::libnuma_dlsym(void* handle, const char *name) {
@@ -285,7 +304,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    if (f == NULL) {
      f = dlsym(handle, name);
    }
-@@ -2996,7 +3070,11 @@ void* os::Linux::libnuma_dlsym(void* handle, const char *name) {
+@@ -2996,7 +3072,11 @@
  // Handle request to load libnuma symbol version 1.2 (API v2) only.
  // Return NULL if the symbol is not defined in this particular version.
  void* os::Linux::libnuma_v2_dlsym(void* handle, const char* name) {
@@ -297,7 +316,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  }
  
  bool os::Linux::libnuma_init() {
-@@ -3010,6 +3088,11 @@ bool os::Linux::libnuma_init() {
+@@ -3010,6 +3090,11 @@
  
    if (sched_getcpu() != -1) { // Does it work?
      void *handle = dlopen("libnuma.so.1", RTLD_LAZY);
@@ -309,7 +328,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
      if (handle != NULL) {
        set_numa_node_to_cpus(CAST_TO_FN_PTR(numa_node_to_cpus_func_t,
                                             libnuma_dlsym(handle, "numa_node_to_cpus")));
-@@ -3605,6 +3688,13 @@ bool os::Linux::setup_large_page_type(size_t page_size) {
+@@ -3605,6 +3690,13 @@
      UseHugeTLBFS = false;
    }
  
@@ -323,7 +342,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    return UseSHM;
  }
  
-@@ -3636,6 +3726,7 @@ void os::large_page_init() {
+@@ -3636,6 +3728,7 @@
  #define SHM_HUGETLB 04000
  #endif
  
@@ -331,7 +350,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  #define shm_warning_format(format, ...)              \
    do {                                               \
      if (UseLargePages &&                             \
-@@ -3727,8 +3818,10 @@ static char* shmat_large_pages(int shmid, size_t bytes, size_t alignment, char*
+@@ -3727,8 +3820,10 @@
      return shmat_at_address(shmid, NULL);
    }
  }
@@ -342,7 +361,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    // "exec" is passed in but not used.  Creating the shared image for
    // the code cache doesn't have an SHM_X executable permission to check.
    assert(UseLargePages && UseSHM, "only for SHM large pages");
-@@ -3771,6 +3864,10 @@ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment, char
+@@ -3771,6 +3866,10 @@
    shmctl(shmid, IPC_RMID, NULL);
  
    return addr;
@@ -353,7 +372,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  }
  
  static void warn_on_large_pages_failure(char* req_addr, size_t bytes, int error) {
-@@ -3934,8 +4031,12 @@ char* os::reserve_memory_special(size_t bytes, size_t alignment, char* req_addr,
+@@ -3934,8 +4033,13 @@
  }
  
  bool os::Linux::release_memory_special_shm(char* base, size_t bytes) {
@@ -362,11 +381,12 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
    return shmdt(base) == 0;
 +#else
 +  assert(0, "SHM was disabled on compile time");
++  return false;
 +#endif
  }
  
  bool os::Linux::release_memory_special_huge_tlbfs(char* base, size_t bytes) {
-@@ -5571,6 +5672,12 @@ bool os::dir_is_empty(const char* path) {
+@@ -5571,6 +5675,12 @@
  #define O_DELETE 0x10000
  #endif
  
@@ -379,7 +399,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  // Open a file. Unlink the file immediately after open returns
  // if the specified oflag has the O_DELETE flag set.
  // O_DELETE is used only in j2se/src/share/native/java/util/zip/ZipFile.c
-@@ -5642,7 +5749,10 @@ int os::open(const char *path, int oflag, int mode) {
+@@ -5642,7 +5752,10 @@
    return fd;
  }
  
@@ -391,7 +411,7 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  // create binary file, rewriting existing file if required
  int os::create_binary_file(const char* path, bool rewrite_existing) {
    int oflags = O_WRONLY | O_CREAT;
-@@ -5876,7 +5986,11 @@ bool os::is_thread_cpu_time_supported() {
+@@ -5876,7 +5989,11 @@
  // Linux doesn't yet have a (official) notion of processor sets,
  // so just return the system wide load average.
  int os::loadavg(double loadavg[], int nelem) {
@@ -404,19 +424,18 @@ index dbf628e0598bc281e32b118cf30d2e7de895cc0f..63773a1d32cf8a7da257a10759edaa00
  
  void os::pause() {
 diff --git a/jdk/make/lib/Awt2dLibraries.gmk b/jdk/make/lib/Awt2dLibraries.gmk
-index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7bf69d454 100644
 --- a/jdk/make/lib/Awt2dLibraries.gmk
 +++ b/jdk/make/lib/Awt2dLibraries.gmk
-@@ -23,6 +23,8 @@
+@@ -22,6 +22,8 @@
+ # or visit www.oracle.com if you need additional information or have any
  # questions.
  #
- 
-+X_LIBS :=
 +
++X_LIBS :=
+ 
  WIN_AWT_LIB := $(JDK_OUTPUTDIR)/objs/libawt/awt.lib
  
- ##########################################################################################
-@@ -558,7 +560,8 @@ ifeq ($(findstring $(OPENJDK_TARGET_OS),windows macosx),)
+@@ -558,7 +560,8 @@
        LIBAWT_XAWT_CFLAGS += -DINTERNAL_BUILD
      endif
  
@@ -426,7 +445,7 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
          XlibWrapper.c \
          XWindow.c \
          XToolkit.c \
-@@ -616,8 +619,8 @@ ifeq ($(findstring $(OPENJDK_TARGET_OS),windows macosx),)
+@@ -616,8 +619,8 @@
          sun_awt_X11_GtkFileDialogPeer.c \
          XRSurfaceData.c \
          XRBackendNative.c
@@ -437,7 +456,7 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
  
      ifeq ($(OPENJDK_TARGET_OS), linux)
        # To match old build, add this to LDFLAGS instead of suffix.
-@@ -792,15 +795,29 @@ ifeq ($(BUILD_HEADLESS), true)
+@@ -792,15 +795,29 @@
          -I$(JDK_TOPDIR)/src/$(OPENJDK_TARGET_OS_API_DIR)/native/sun/jdga \
          $(foreach dir, $(LIBAWT_HEADLESS_DIRS), -I$(dir))
  
@@ -470,7 +489,7 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
          X11FontScaler_md.c \
          X11TextRenderer_md.c \
          OGLBlitLoops.c \
-@@ -815,11 +832,9 @@ ifeq ($(BUILD_HEADLESS), true)
+@@ -815,11 +832,9 @@
          OGLSurfaceData.c \
          OGLTextRenderer.c \
          OGLVertexCache.c \
@@ -483,7 +502,7 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
      LIBAWT_HEADLESS_REORDER :=
      ifeq ($(OPENJDK_TARGET_OS), solaris)
        ifneq ($(OPENJDK_TARGET_CPU), x86_64)
-@@ -962,8 +977,8 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBFONTMANAGER, \
+@@ -962,8 +977,8 @@
      EXCLUDE_FILES := $(LIBFONTMANAGER_EXCLUDE_FILES) \
          AccelGlyphCache.c, \
      LANG := C++, \
@@ -494,16 +513,16 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
      OPTIMIZATION := $(LIBFONTMANAGER_OPTIMIZATION), \
      CFLAGS_windows = -I$(JDK_TOPDIR)/src/$(OPENJDK_TARGET_OS_API_DIR)/native/sun/windows \
          -DCC_NOEX, \
-@@ -972,7 +987,7 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBFONTMANAGER, \
+@@ -972,7 +987,7 @@
          $(subst -Wl$(COMMA)-z$(COMMA)defs,,$(LDFLAGS_JDKLIB))) $(LDFLAGS_CXX_JDK) \
          $(call SET_SHARED_LIBRARY_ORIGIN), \
      LDFLAGS_SUFFIX := $(BUILD_LIBFONTMANAGER_FONTLIB), \
 -    LDFLAGS_SUFFIX_linux := -lawt $(LIBM) $(LIBCXX) -ljava -ljvm -lc, \
-+    LDFLAGS_SUFFIX_linux := -lawt -lawt_headless $(LIBM) -lsupc++ -ljava -ljvm -lc, \
++    LDFLAGS_SUFFIX_linux := -lawt -lawt_headless $(LIBM) -ljava -ljvm -lc, \
      LDFLAGS_SUFFIX_solaris := -lawt -lawt_headless -lc $(LIBM) $(LIBCXX) -ljava -ljvm, \
      LDFLAGS_SUFFIX_aix := -lawt -lawt_headless $(LIBM) $(LIBCXX) -ljava -ljvm,\
      LDFLAGS_SUFFIX_macosx := -lawt $(LIBM) $(LIBCXX) -undefined dynamic_lookup \
-@@ -989,7 +1004,7 @@ $(eval $(call SetupNativeCompilation,BUILD_LIBFONTMANAGER, \
+@@ -989,7 +1004,7 @@
  
  $(BUILD_LIBFONTMANAGER): $(BUILD_LIBAWT)
  
@@ -512,7 +531,7 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
    $(BUILD_LIBFONTMANAGER): $(BUILD_LIBAWT_HEADLESS)
  endif
  
-@@ -1100,12 +1115,12 @@ else # OPENJDK_TARGET_OS not windows
+@@ -1100,12 +1115,12 @@
      ifneq ($(OPENJDK_TARGET_OS), solaris)
        JAWT_LIBS += -lawt
      endif
@@ -529,7 +548,7 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
    endif
  
    $(eval $(call SetupNativeCompilation,BUILD_LIBJAWT, \
-@@ -1131,11 +1146,11 @@ else # OPENJDK_TARGET_OS not windows
+@@ -1131,11 +1146,11 @@
        OBJECT_DIR := $(JDK_OUTPUTDIR)/objs/libjawt, \
        DEBUG_SYMBOLS := $(DEBUG_ALL_BINARIES)))
  
@@ -545,7 +564,7 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
  
    ifeq ($(OPENJDK_TARGET_OS), macosx)
      $(BUILD_LIBJAWT): $(INSTALL_LIBRARIES_HERE)/$(LIBRARY_PREFIX)awt_lwawt$(SHARED_LIBRARY_SUFFIX)
-@@ -1249,7 +1264,8 @@ ifndef BUILD_HEADLESS_ONLY
+@@ -1249,7 +1264,8 @@
    else ifeq ($(OPENJDK_TARGET_OS), windows)
      LIBSPLASHSCREEN_LDFLAGS_SUFFIX += kernel32.lib user32.lib gdi32.lib delayimp.lib -DELAYLOAD:user32.dll
    else
@@ -555,7 +574,7 @@ index 44db18b4a60e1716b687991b28255822406bc652..635e9af32f01e7a84c8e1940def2d8e7
    endif
  
    $(eval $(call SetupNativeCompilation,LIBSPLASHSCREEN, \
-@@ -1273,7 +1289,7 @@ ifndef BUILD_HEADLESS_ONLY
+@@ -1273,7 +1289,7 @@
        OBJECT_DIR := $(JDK_OUTPUTDIR)/objs/libsplashscreen, \
        DEBUG_SYMBOLS := $(DEBUG_ALL_BINARIES)))
  
@@ -870,3 +889,801 @@ index f219ea45149bc04974b04f0935ff10bfd1a05d11..a28e2f87f7e7b1343afa4a03d88d3a6e
              if (componentNames == null) {
                  componentNames = new String[numSlots];
              }
+diff --git a/hotspot/make/linux/makefiles/adlc.make b/hotspot/make/linux/makefiles/adlc.make
+--- a/hotspot/make/linux/makefiles/adlc.make
++++ b/hotspot/make/linux/makefiles/adlc.make
+@@ -60,6 +60,7 @@
+ 
+ # set flags for adlc compilation
+ CXXFLAGS = $(SYSDEFS) $(INCLUDES)
++CXXFLAGS += -std=gnu++98
+ 
+ # Force assertions on.
+ CXXFLAGS += -DASSERT
+diff --git a/hotspot/make/linux/makefiles/vm.make b/hotspot/make/linux/makefiles/vm.make
+--- a/hotspot/make/linux/makefiles/vm.make
++++ b/hotspot/make/linux/makefiles/vm.make
+@@ -109,6 +109,9 @@
+ 
+ # File specific flags
+ CXXFLAGS += $(CXXFLAGS/BYFILE)
++ifeq ($(USE_CLANG), true)
++CXXFLAGS += -std=gnu++98 -fmax-type-align=1 -fno-delete-null-pointer-checks
++endif
+ 
+ # Large File Support
+ ifneq ($(LP64), 1)
+@@ -288,7 +291,11 @@
+     LFLAGS_VM              += $(STATIC_LIBGCC)
+     LIBS_VM                += $(STATIC_STDCXX)
+   else
+-    LIBS_VM                += -lstdc++
++    ifeq ($(USE_CLANG), true)
++      LIBS_VM              += -lc++_static -lc++abi
++    else
++      LIBS_VM              += -lstdc++
++    endif
+   endif
+ 
+   LIBS_VM                  += $(LIBS)
+diff --git a/hotspot/src/cpu/aarch64/vm/immediate_aarch64.cpp b/hotspot/src/cpu/aarch64/vm/immediate_aarch64.cpp
+--- a/hotspot/src/cpu/aarch64/vm/immediate_aarch64.cpp
++++ b/hotspot/src/cpu/aarch64/vm/immediate_aarch64.cpp
+@@ -73,13 +73,13 @@
+ static inline u_int32_t mask32(int hi = 31, int lo = 0)
+ {
+   int nbits = (hi + 1) - lo;
+-  return ((1 << nbits) - 1) << lo;
++  return (nbits == 32 ? ~(u_int32_t)0 : ((1U << nbits) - 1)) << lo;
+ }
+ 
+ static inline u_int64_t mask64(int hi = 63, int lo = 0)
+ {
+   int nbits = (hi + 1) - lo;
+-  return ((1L << nbits) - 1) << lo;
++  return (nbits == 64 ? ~(u_int64_t)0 : ((1ULL << nbits) - 1)) << lo;
+ }
+ 
+ // pick bits [hi,...,lo] from val
+@@ -122,6 +122,7 @@
+ 
+ u_int64_t replicate(u_int64_t bits, int nbits, int count)
+ {
++  if (nbits == 64) return count == 0 ? 0 : bits;
+   u_int64_t result = 0;
+   // nbits may be 64 in which case we want mask to be -1
+   u_int64_t mask = ones(nbits);
+@@ -201,7 +202,7 @@
+     u_int64_t and_bits_sub = replicate(and_bit, 1, nbits);
+     u_int64_t or_bits_sub = replicate(or_bit, 1, nbits);
+     u_int64_t and_bits_top = (and_bits_sub << nbits) | ones(nbits);
+-    u_int64_t or_bits_top = (0 << nbits) | or_bits_sub;
++    u_int64_t or_bits_top = or_bits_sub;
+ 
+     tmask = ((tmask
+               & (replicate(and_bits_top, 2 * nbits, 32 / nbits)))
+diff --git a/jdk/src/solaris/native/common/jdk_util_md.h b/jdk/src/solaris/native/common/jdk_util_md.h
+--- a/jdk/src/solaris/native/common/jdk_util_md.h
++++ b/jdk/src/solaris/native/common/jdk_util_md.h
+@@ -31,7 +31,7 @@
+ #include <ieeefp.h>
+ #define ISNANF(f) isnanf(f)
+ #define ISNAND(d) isnand(d)
+-#elif defined(MACOSX)
++#elif defined(MACOSX) || defined(__ANDROID__)
+ #include <math.h>
+ #define ISNANF(f) isnan(f)
+ #define ISNAND(d) isnan(d)
+diff --git a/jdk/src/solaris/native/java/lang/UNIXProcess_md.c b/jdk/src/solaris/native/java/lang/UNIXProcess_md.c
+--- a/jdk/src/solaris/native/java/lang/UNIXProcess_md.c
++++ b/jdk/src/solaris/native/java/lang/UNIXProcess_md.c
+@@ -395,7 +395,7 @@
+ 
+ #define START_CHILD_USE_CLONE 0  /* clone() currently disabled; see above. */
+ 
+-#ifdef START_CHILD_USE_CLONE
++#if START_CHILD_USE_CLONE
+ static pid_t
+ cloneChild(ChildStuff *c) {
+ #ifdef __linux__
+diff --git a/jdk/src/share/bin/splashscreen_stubs.c b/jdk/src/share/bin/splashscreen_stubs.c
+--- a/jdk/src/share/bin/splashscreen_stubs.c
++++ b/jdk/src/share/bin/splashscreen_stubs.c
+@@ -61,11 +61,11 @@
+ #define INVOKEV(name) _INVOKE(name, ,;)
+ 
+ int     DoSplashLoadMemory(void* pdata, int size) {
+-    INVOKE(SplashLoadMemory, NULL)(pdata, size);
++    INVOKE(SplashLoadMemory, 0)(pdata, size);
+ }
+ 
+ int     DoSplashLoadFile(const char* filename) {
+-    INVOKE(SplashLoadFile, NULL)(filename);
++    INVOKE(SplashLoadFile, 0)(filename);
+ }
+ 
+ void    DoSplashInit(void) {
+diff --git a/jdk/src/share/native/com/sun/java/util/jar/pack/jni.cpp b/jdk/src/share/native/com/sun/java/util/jar/pack/jni.cpp
+--- a/jdk/src/share/native/com/sun/java/util/jar/pack/jni.cpp
++++ b/jdk/src/share/native/com/sun/java/util/jar/pack/jni.cpp
+@@ -292,7 +292,7 @@
+ 
+   if (uPtr->aborting()) {
+     THROW_IOE(uPtr->get_abort_message());
+-    return false;
++    return NULL;
+   }
+ 
+   // We have fetched all the files.
+diff --git a/jdk/src/share/tinyiconv/iconv.cpp b/jdk/src/share/tinyiconv/iconv.cpp
+new file mode 100644
+--- /dev/null
++++ b/jdk/src/share/tinyiconv/iconv.cpp
+@@ -0,0 +1,396 @@
++/*
++ * Copyright (C) 2017 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++#ifdef __ANDROID__
++
++#include <stdint.h>
++
++// for char16_t and char32_t
++#if !defined(__cplusplus) || __cplusplus < 201103L
++typedef uint32_t char32_t;
++typedef uint16_t char16_t;
++#endif
++
++#include <ctype.h>
++
++#include "iconv.h"
++#include <endian.h>
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++#include <uchar.h>
++
++#include "bionic_mbstate.h"
++
++
++#ifdef __cplusplus
++# define INVALID_ICONV_T reinterpret_cast<iconv_t>(-1)
++#else // !__cplusplus
++# define INVALID_ICONV_T (iconv_t)(-1)
++#endif // __cplusplus
++
++// Ideally we'd use icu4c but the API mismatch seems too great. So we just offer something
++// equivalent to (but slightly easier to use for runs of text than) <uchar.h>. If you're
++// here to add more encodings, consider working on finishing the icu4c NDK wrappers instead.
++
++#ifdef __cplusplus
++ enum Encoding
++#else
++ typedef enum
++#endif // __cplusplus
++{
++  US_ASCII,
++  UTF_8,
++  UTF_16_LE,
++  UTF_16_BE,
++  UTF_32_LE,
++  UTF_32_BE,
++  WCHAR_T,
++#ifdef __cplusplus
++ };
++#else
++ } Encoding;
++#endif // __cplusplus
++
++#ifdef __cplusplus
++ enum Mode
++#else
++ typedef enum
++#endif // __cplusplus
++{
++  ERROR,
++  IGNORE,
++  TRANSLIT,
++#ifdef __cplusplus
++ };
++#else
++ } Mode;
++#endif // __cplusplus
++
++// This matching is strange but true.
++// See http://www.unicode.org/reports/tr22/#Charset_Alias_Matching.
++static bool __match_encoding(const char* lhs, const char* rhs) {
++  while (*lhs && *rhs) {
++    // Skip non-alnum in lhs; "UTF-8", "UTF_8", "UTF8", "UTF 8" are all equivalent.
++    // Also implement the "delete each 0 that is not preceded by a digit" rule.
++    for (; *lhs; ++lhs) {
++      if (isalnum(*lhs) && (*lhs != '0' || !isdigit(*(lhs + 1)))) break;
++    }
++    // Case doesn't matter either.
++    if (tolower(*lhs) != tolower(*rhs)) break;
++    ++lhs;
++    ++rhs;
++  }
++  // As a special case we treat the GNU "//" extensions as end of string.
++  if ((*lhs == '\0' || strstr(lhs, "//") == lhs) && *rhs == '\0') return true;
++  return false;
++}
++
++static bool __parse_encoding(const char* s, Encoding* encoding, Mode* mode) {
++  const char* suffix = strstr(s, "//");
++  if (suffix) {
++    if (!mode) return false;
++    if (strcmp(suffix, "//IGNORE") == 0) {
++      *mode = IGNORE;
++    } else if (strcmp(suffix, "//TRANSLIT") == 0) {
++      *mode = TRANSLIT;
++    } else {
++      return false;
++    }
++  }
++  if (__match_encoding(s, "utf8")) {
++    *encoding = UTF_8;
++  } else if (__match_encoding(s, "ascii") || __match_encoding(s, "usascii")) {
++    *encoding = US_ASCII;
++  } else if (__match_encoding(s, "utf16le")) {
++    *encoding = UTF_16_LE;
++  } else if (__match_encoding(s, "utf16be")) {
++    *encoding = UTF_16_BE;
++  } else if (__match_encoding(s, "utf32le")) {
++    *encoding = UTF_32_LE;
++  } else if (__match_encoding(s, "utf32be")) {
++    *encoding = UTF_32_BE;
++  } else if (__match_encoding(s, "wchart")) {
++    *encoding = WCHAR_T;
++  } else {
++    return false;
++  }
++  return true;
++}
++
++struct __iconv_t {
++  Encoding src_encoding;
++  Encoding dst_encoding;
++  Mode mode;
++  __iconv_t() : mode(ERROR) {
++  }
++  int Convert(char** src_buf0, size_t* src_bytes_left0, char** dst_buf0, size_t* dst_bytes_left0) {
++    // Reset state.
++    wc = 0;
++    memset(&ps, 0, sizeof(ps));
++    replacement_count = 0;
++    ignored = false;
++    src_buf = src_buf0;
++    src_bytes_left = src_bytes_left0;
++    dst_buf = dst_buf0;
++    dst_bytes_left = dst_bytes_left0;
++    while (*src_bytes_left > 0) {
++      if (!GetNext() || !Convert()) return -1;
++    }
++    return Done();
++  }
++ private:
++  char32_t wc;
++  char buf[16];
++  size_t src_bytes_used;
++  size_t dst_bytes_used;
++  mbstate_t ps;
++  size_t replacement_count;
++  bool ignored;
++  char** src_buf;
++  size_t* src_bytes_left;
++  char** dst_buf;
++  size_t* dst_bytes_left;
++  bool GetNext() {
++    errno = 0;
++    switch (src_encoding) {
++      case US_ASCII:
++        wc = **src_buf;
++        src_bytes_used = 1;
++        if (wc > 0x7f) errno = EILSEQ;
++        break;
++      case UTF_8:
++        src_bytes_used = mbrtoc32(&wc, *src_buf, *src_bytes_left, &ps);
++        if (src_bytes_used == __MB_ERR_ILLEGAL_SEQUENCE) {
++          break;  // EILSEQ already set.
++        } else if (src_bytes_used == __MB_ERR_INCOMPLETE_SEQUENCE) {
++          errno = EINVAL;
++          return false;
++        }
++        break;
++      case UTF_16_BE:
++      case UTF_16_LE: {
++        if (*src_bytes_left < 2) {
++          errno = EINVAL;
++          return false;
++        }
++        bool swap = (src_encoding == UTF_16_BE);
++        wc = In16(*src_buf, swap);
++        // 0xd800-0xdbff: high surrogates
++        // 0xdc00-0xdfff: low surrogates
++        if (wc >= 0xd800 && wc <= 0xdfff) {
++          if (wc >= 0xdc00) {  // Low surrogate before high surrogate.
++            errno = EILSEQ;
++            return false;
++          }
++          if (*src_bytes_left < 4) {
++            errno = EINVAL;
++            return false;
++          }
++          uint16_t hi = wc;
++          uint16_t lo = In16(*src_buf + 2, swap);
++          wc = 0x10000 + ((hi - 0xd800) << 10) + (lo - 0xdc00);
++          src_bytes_used = 4;
++        }
++        break;
++      }
++      case UTF_32_BE:
++      case UTF_32_LE:
++      case WCHAR_T:
++        if (*src_bytes_left < 4) {
++          errno = EINVAL;
++          return false;
++        }
++        wc = In32(*src_buf, (src_encoding == UTF_32_BE));
++        break;
++    }
++    if (errno == EILSEQ) {
++      switch (mode) {
++        case ERROR:
++          return false;
++        case IGNORE:
++          *src_buf += src_bytes_used;
++          *src_bytes_left -= src_bytes_used;
++          ignored = true;
++          return GetNext();
++        case TRANSLIT:
++          wc = '?';
++          ++replacement_count;
++          return true;
++      }
++    }
++    return true;
++  }
++
++  bool Convert() {
++    errno = 0;
++    switch (dst_encoding) {
++      case US_ASCII:
++        buf[0] = wc;
++        dst_bytes_used = 1;
++        if (wc > 0x7f) errno = EILSEQ;
++        break;
++      case UTF_8:
++        dst_bytes_used = c32rtomb(buf, wc, &ps);
++        if (dst_bytes_used == __MB_ERR_ILLEGAL_SEQUENCE) {
++          break;  // EILSEQ already set.
++        } else if (dst_bytes_used == __MB_ERR_INCOMPLETE_SEQUENCE) {
++          errno = EINVAL;
++          return false;
++        }
++        break;
++      case UTF_16_BE:
++      case UTF_16_LE: {
++        bool swap = (dst_encoding == UTF_16_BE);
++        if (wc < 0x10000) {  // BMP.
++          Out16(buf, wc, swap);
++        } else {  // Supplementary plane; output surrogate pair.
++          wc -= 0x10000;
++          char16_t hi = 0xd800 | (wc >> 10);
++          char16_t lo = 0xdc00 | (wc & 0x3ff);
++          Out16(buf + 0, hi, swap);
++          Out16(buf + 2, lo, swap);
++          dst_bytes_used = 4;
++        }
++      } break;
++      case UTF_32_BE:
++      case UTF_32_LE:
++      case WCHAR_T:
++        Out32(wc, (dst_encoding == UTF_32_BE));
++        break;
++    }
++    if (errno == EILSEQ) {
++      if (mode == IGNORE) {
++        *src_buf += src_bytes_used;
++        *src_bytes_left -= src_bytes_used;
++        ignored = true;
++        return true;
++      } else if (mode == TRANSLIT) {
++        wc = '?';
++        ++replacement_count;
++        return Convert();
++      }
++      return false;
++    }
++    return Emit();
++  }
++
++  uint16_t In16(const char* buf, bool swap) {
++#ifdef __cplusplus
++    const uint8_t* src = reinterpret_cast<const uint8_t*>(buf);
++#else // !__cplusplus
++    const uint8_t* src = (const uint8_t*)(buf);
++#endif // __cplusplus
++    uint16_t wc = (src[0]) | (src[1] << 8);
++    if (swap) wc = __swap16(wc);
++    src_bytes_used = 2;
++    return wc;
++  }
++
++  uint32_t In32(const char* buf, bool swap) {
++#ifdef __cplusplus
++    const uint8_t* src = reinterpret_cast<const uint8_t*>(buf);
++#else // !__cplusplus
++    const uint8_t* src = (const uint8_t*)(buf);
++#endif // __cplusplus
++    uint32_t wc = (src[0]) | (src[1] << 8) | (src[2] << 16) | (src[3] << 24);
++    if (swap) wc = __swap32(wc);
++    src_bytes_used = 4;
++    return wc;
++  }
++
++  void Out16(char* dst, char16_t ch, bool swap) {
++    if (swap) ch = __swap16(ch);
++    dst[0] = ch;
++    dst[1] = ch >> 8;
++    dst_bytes_used = 2;
++  }
++
++  void Out32(char32_t ch, bool swap) {
++    if (swap) ch = __swap32(ch);
++    buf[0] = ch;
++    buf[1] = ch >> 8;
++    buf[2] = ch >> 16;
++    buf[3] = ch >> 24;
++    dst_bytes_used = 4;
++  }
++
++  bool Emit() {
++    if (dst_bytes_used > *dst_bytes_left) {
++      errno = E2BIG;
++      return false;
++    }
++    memcpy(*dst_buf, buf, dst_bytes_used);
++    *src_buf += src_bytes_used;
++    *src_bytes_left -= src_bytes_used;
++    *dst_buf += dst_bytes_used;
++    *dst_bytes_left -= dst_bytes_used;
++    return true;
++  }
++
++  int Done() {
++    if (mode == TRANSLIT) return replacement_count;
++    if (ignored) {
++      errno = EILSEQ;
++      return -1;
++    }
++    return 0;
++  }
++};
++
++iconv_t iconv_open(const char* __dst_encoding, const char* __src_encoding) {
++  iconv_t result = new __iconv_t;
++  if (!__parse_encoding(__src_encoding, &result->src_encoding, 0 /* nullptr */) ||
++      !__parse_encoding(__dst_encoding, &result->dst_encoding, &result->mode)) {
++    delete result;
++    errno = EINVAL;
++    return INVALID_ICONV_T;
++  }
++  return result;
++}
++
++size_t iconv(iconv_t __converter,
++             char** __src_buf, size_t* __src_bytes_left,
++             char** __dst_buf, size_t* __dst_bytes_left) {
++  if (__converter == INVALID_ICONV_T) {
++    errno = EBADF;
++    return -1;
++  }
++  return __converter->Convert(__src_buf, __src_bytes_left, __dst_buf, __dst_bytes_left);
++}
++
++int iconv_close(iconv_t __converter) {
++  if (__converter == INVALID_ICONV_T) {
++    errno = EBADF;
++    return -1;
++  }
++  delete __converter;
++  return 0;
++}
++
++#endif // __ANDROID__
+--- a/hotspot/src/os_cpu/linux_aarch64/vm/orderAccess_linux_aarch64.inline.hpp
++++ b/hotspot/src/os_cpu/linux_aarch64/vm/orderAccess_linux_aarch64.inline.hpp
+@@ -31,6 +31,22 @@
+ #include "runtime/os.hpp"
+ #include "vm_version_aarch64.hpp"
+ 
++// Clang builds use -fmax-type-align=1 because HotSpot stores mark words in
++// tagged pointers. OrderAccess operands, however, are naturally aligned;
++// preserve that contract so Clang emits native atomic instructions.
++#if defined(__clang__)
++template <typename T> struct OrderAccessAligned {
++  typedef T type __attribute__((aligned(sizeof(T))));
++};
++template <typename T>
++inline volatile typename OrderAccessAligned<T>::type* order_access_aligned(volatile T* p) {
++  return (volatile typename OrderAccessAligned<T>::type*)p;
++}
++#define ORDER_ACCESS_ALIGNED(p) order_access_aligned(p)
++#else
++#define ORDER_ACCESS_ALIGNED(p) (p)
++#endif
++
+ // Implementation of class OrderAccess.
+ 
+ inline void OrderAccess::loadload()   { acquire(); }
+@@ -51,81 +67,81 @@
+ }
+ 
+ inline jbyte    OrderAccess::load_acquire(volatile jbyte*   p)
+-{ jbyte data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ jbyte data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline jshort   OrderAccess::load_acquire(volatile jshort*  p)
+-{ jshort data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ jshort data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline jint     OrderAccess::load_acquire(volatile jint*    p)
+-{ jint data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ jint data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline jlong    OrderAccess::load_acquire(volatile jlong*   p)
+-{ jlong data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ jlong data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline jubyte    OrderAccess::load_acquire(volatile jubyte*   p)
+-{ jubyte data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ jubyte data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline jushort   OrderAccess::load_acquire(volatile jushort*  p)
+-{ jushort data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ jushort data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline juint     OrderAccess::load_acquire(volatile juint*    p)
+-{ juint data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ juint data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline julong   OrderAccess::load_acquire(volatile julong*  p)
+-{ julong data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ julong data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline jfloat   OrderAccess::load_acquire(volatile jfloat*  p)
+-{ jfloat data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ jfloat data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline jdouble  OrderAccess::load_acquire(volatile jdouble* p)
+-{ jdouble data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ jdouble data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline intptr_t OrderAccess::load_ptr_acquire(volatile intptr_t*   p)
+-{ intptr_t data; __atomic_load(p, &data, __ATOMIC_ACQUIRE); return data; }
++{ intptr_t data; __atomic_load(ORDER_ACCESS_ALIGNED(p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline void*    OrderAccess::load_ptr_acquire(volatile void*       p)
+-{ void* data; __atomic_load((void* volatile *)p, &data, __ATOMIC_ACQUIRE); return data; }
++{ void* data; __atomic_load(ORDER_ACCESS_ALIGNED((void* volatile *)p), &data, __ATOMIC_ACQUIRE); return data; }
+ inline void*    OrderAccess::load_ptr_acquire(const volatile void* p)
+-{ void* data; __atomic_load((void* const volatile *)p, &data, __ATOMIC_ACQUIRE); return data; }
++{ void* data; __atomic_load(ORDER_ACCESS_ALIGNED((void* const volatile *)p), &data, __ATOMIC_ACQUIRE); return data; }
+ 
+ inline void     OrderAccess::release_store(volatile jbyte*   p, jbyte   v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile jshort*  p, jshort  v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile jint*    p, jint    v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile jlong*   p, jlong   v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile jubyte*  p, jubyte  v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile jushort* p, jushort v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile juint*   p, juint   v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile julong*  p, julong  v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile jfloat*  p, jfloat  v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store(volatile jdouble* p, jdouble v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store_ptr(volatile intptr_t* p, intptr_t v)
+-{ __atomic_store(p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELEASE); }
+ inline void     OrderAccess::release_store_ptr(volatile void*     p, void*    v)
+-{ __atomic_store((void* volatile *)p, &v, __ATOMIC_RELEASE); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED((void* volatile *)p), &v, __ATOMIC_RELEASE); }
+ 
+ inline void     OrderAccess::store_fence(jbyte*   p, jbyte   v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(jshort*  p, jshort  v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(jint*    p, jint    v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(jlong*   p, jlong   v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(jubyte*  p, jubyte  v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(jushort* p, jushort v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(juint*   p, juint   v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(julong*  p, julong  v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(jfloat*  p, jfloat  v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_fence(jdouble* p, jdouble v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_ptr_fence(intptr_t* p, intptr_t v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ inline void     OrderAccess::store_ptr_fence(void**    p, void*    v)
+-{ __atomic_store(p, &v, __ATOMIC_RELAXED); fence(); }
++{ __atomic_store(ORDER_ACCESS_ALIGNED(p), &v, __ATOMIC_RELAXED); fence(); }
+ 
+ inline void     OrderAccess::release_store_fence(volatile jbyte*   p, jbyte   v) { release_store(p, v); fence(); }
+ inline void     OrderAccess::release_store_fence(volatile jshort*  p, jshort  v) { release_store(p, v); fence(); }
+@@ -141,4 +157,6 @@
+ inline void     OrderAccess::release_store_ptr_fence(volatile intptr_t* p, intptr_t v) { release_store_ptr(p, v); fence(); }
+ inline void     OrderAccess::release_store_ptr_fence(volatile void*     p, void*    v) { release_store_ptr(p, v); fence(); }
+ 
++#undef ORDER_ACCESS_ALIGNED
++
+ #endif // OS_CPU_LINUX_AARCH64_VM_ORDERACCESS_LINUX_AARCH64_INLINE_HPP
+--- a/hotspot/src/os_cpu/linux_aarch64/vm/atomic_linux_aarch64.inline.hpp
++++ b/hotspot/src/os_cpu/linux_aarch64/vm/atomic_linux_aarch64.inline.hpp
+@@ -32,25 +32,44 @@
+ // Implementation of class atomic
+ 
+ #define FULL_MEM_BARRIER  __sync_synchronize()
++// HotSpot atomics operate on naturally aligned storage, even though Clang
++// builds relax type alignment for tagged mark-word pointers elsewhere.
++#if defined(__clang__)
++template <typename T> struct AtomicAligned {
++  typedef T type __attribute__((aligned(sizeof(T))));
++};
++template <typename T>
++inline typename AtomicAligned<T>::type* atomic_aligned(T* p) {
++  return (typename AtomicAligned<T>::type*)p;
++}
++template <typename T>
++inline volatile typename AtomicAligned<T>::type* atomic_aligned(volatile T* p) {
++  return (volatile typename AtomicAligned<T>::type*)p;
++}
++#define ATOMIC_ALIGNED(p) atomic_aligned(p)
++#else
++#define ATOMIC_ALIGNED(p) (p)
++#endif
++
+ #define READ_MEM_BARRIER  __atomic_thread_fence(__ATOMIC_ACQUIRE);
+ #define WRITE_MEM_BARRIER __atomic_thread_fence(__ATOMIC_RELEASE);
+ 
+-inline void Atomic::store    (jbyte    store_value, jbyte*    dest) { *dest = store_value; }
+-inline void Atomic::store    (jshort   store_value, jshort*   dest) { *dest = store_value; }
+-inline void Atomic::store    (jint     store_value, jint*     dest) { *dest = store_value; }
+-inline void Atomic::store_ptr(intptr_t store_value, intptr_t* dest) { *dest = store_value; }
+-inline void Atomic::store_ptr(void*    store_value, void*     dest) { *(void**)dest = store_value; }
++inline void Atomic::store    (jbyte    store_value, jbyte*    dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store    (jshort   store_value, jshort*   dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store    (jint     store_value, jint*     dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store_ptr(intptr_t store_value, intptr_t* dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store_ptr(void*    store_value, void*     dest) { *ATOMIC_ALIGNED((void**)dest) = store_value; }
+ 
+-inline void Atomic::store    (jbyte    store_value, volatile jbyte*    dest) { *dest = store_value; }
+-inline void Atomic::store    (jshort   store_value, volatile jshort*   dest) { *dest = store_value; }
+-inline void Atomic::store    (jint     store_value, volatile jint*     dest) { *dest = store_value; }
+-inline void Atomic::store_ptr(intptr_t store_value, volatile intptr_t* dest) { *dest = store_value; }
+-inline void Atomic::store_ptr(void*    store_value, volatile void*     dest) { *(void* volatile *)dest = store_value; }
++inline void Atomic::store    (jbyte    store_value, volatile jbyte*    dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store    (jshort   store_value, volatile jshort*   dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store    (jint     store_value, volatile jint*     dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store_ptr(intptr_t store_value, volatile intptr_t* dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store_ptr(void*    store_value, volatile void*     dest) { *ATOMIC_ALIGNED((void* volatile *)dest) = store_value; }
+ 
+ 
+ inline jint Atomic::add(jint add_value, volatile jint* dest)
+ {
+- return __sync_add_and_fetch(dest, add_value);
++ return __sync_add_and_fetch(ATOMIC_ALIGNED(dest), add_value);
+ }
+ 
+ inline void Atomic::inc(volatile jint* dest)
+@@ -75,7 +94,7 @@
+ 
+ inline jint Atomic::xchg (jint exchange_value, volatile jint* dest)
+ {
+-  jint res = __sync_lock_test_and_set (dest, exchange_value);
++  jint res = __sync_lock_test_and_set (ATOMIC_ALIGNED(dest), exchange_value);
+   FULL_MEM_BARRIER;
+   return res;
+ }
+@@ -88,15 +107,15 @@
+ 
+ inline jint Atomic::cmpxchg (jint exchange_value, volatile jint* dest, jint compare_value)
+ {
+- return __sync_val_compare_and_swap(dest, compare_value, exchange_value);
++ return __sync_val_compare_and_swap(ATOMIC_ALIGNED(dest), compare_value, exchange_value);
+ }
+ 
+-inline void Atomic::store (jlong store_value, jlong* dest) { *dest = store_value; }
+-inline void Atomic::store (jlong store_value, volatile jlong* dest) { *dest = store_value; }
++inline void Atomic::store (jlong store_value, jlong* dest) { *ATOMIC_ALIGNED(dest) = store_value; }
++inline void Atomic::store (jlong store_value, volatile jlong* dest) { *ATOMIC_ALIGNED(dest) = store_value; }
+ 
+ inline intptr_t Atomic::add_ptr(intptr_t add_value, volatile intptr_t* dest)
+ {
+- return __sync_add_and_fetch(dest, add_value);
++ return __sync_add_and_fetch(ATOMIC_ALIGNED(dest), add_value);
+ }
+ 
+ inline void* Atomic::add_ptr(intptr_t add_value, volatile void* dest)
+@@ -116,19 +135,19 @@
+ 
+ inline intptr_t Atomic::xchg_ptr(intptr_t exchange_value, volatile intptr_t* dest)
+ {
+-  intptr_t res = __sync_lock_test_and_set (dest, exchange_value);
++  intptr_t res = __sync_lock_test_and_set (ATOMIC_ALIGNED(dest), exchange_value);
+   FULL_MEM_BARRIER;
+   return res;
+ }
+ 
+ inline jlong Atomic::cmpxchg (jlong exchange_value, volatile jlong* dest, jlong compare_value)
+ {
+- return __sync_val_compare_and_swap(dest, compare_value, exchange_value);
++ return __sync_val_compare_and_swap(ATOMIC_ALIGNED(dest), compare_value, exchange_value);
+ }
+ 
+ inline intptr_t Atomic::cmpxchg_ptr(intptr_t exchange_value, volatile intptr_t* dest, intptr_t compare_value)
+ {
+- return __sync_val_compare_and_swap(dest, compare_value, exchange_value);
++ return __sync_val_compare_and_swap(ATOMIC_ALIGNED(dest), compare_value, exchange_value);
+ }
+ 
+ inline void* Atomic::cmpxchg_ptr(void* exchange_value, volatile void* dest, void* compare_value)
+@@ -138,6 +157,8 @@
+                               (intptr_t) compare_value);
+ }
+ 
+-inline jlong Atomic::load(volatile jlong* src) { return *src; }
++inline jlong Atomic::load(volatile jlong* src) { return *ATOMIC_ALIGNED(src); }
++
++#undef ATOMIC_ALIGNED
+ 
+ #endif // OS_CPU_LINUX_AARCH64_VM_ATOMIC_LINUX_AARCH64_INLINE_HPP

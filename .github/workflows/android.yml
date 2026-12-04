@@ -33,15 +33,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf build-essential clang zip unzip libasound2-dev libcups2-dev libfontconfig1-dev libxt-dev libxtst-dev libxrandr-dev libxrender-dev libxext-dev
-      - name: Install Java 8 legacy compiler
-        if: matrix.java == 8
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fL --retry 3 -o ndk8.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
-          echo 'ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c  ndk8.zip' | sha256sum -c
-          unzip -q ndk8.zip
-          rm ndk8.zip
-          echo "ANDROID_NDK8_HOME=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
       - name: Install Android NDK
         run: |
           ndk="$ANDROID_HOME/ndk/27.3.13750724"
@@ -58,6 +49,20 @@ jobs:
           if [[ "$ARCH" == aarch64 ]]; then ARCH=arm64; fi
           cd dist
           sha256sum "jre$MAJOR-android-$ARCH.tar.xz" > SHA256SUMS
+      - name: Check AArch64 logical immediate encoding
+        if: matrix.java == 8 && matrix.arch == 'aarch64'
+        run: |
+          source_dir="$RUNNER_TEMP/immediate-source"
+          mkdir -p "$source_dir"
+          tar -xzf .build/cache/jdk8.tar.gz -C "$source_dir" --strip-components=1 --wildcards \
+            '*/hotspot/src/cpu/aarch64/vm/immediate_aarch64.cpp' \
+            '*/hotspot/src/cpu/aarch64/vm/immediate_aarch64.hpp'
+          git -C "$source_dir" init -q
+          git -C "$source_dir" apply --include=hotspot/src/cpu/aarch64/vm/immediate_aarch64.cpp \
+            "$GITHUB_WORKSPACE/patches/platform-8.patch"
+          clang++ -std=gnu++98 -O2 -fsanitize=undefined -fno-sanitize-recover=undefined \
+            -I "$source_dir/hotspot/src/cpu/aarch64/vm" tests/ImmediateCheck.cpp -o "$RUNNER_TEMP/immediate-check"
+          "$RUNNER_TEMP/immediate-check"
       - uses: actions/upload-artifact@v4
         with:
           name: jre${{ matrix.java }}-android-${{ matrix.archive_arch }}
