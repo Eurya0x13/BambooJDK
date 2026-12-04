@@ -74,6 +74,9 @@ jobs:
       - name: Check Java 8 time-zone directory scan
         if: matrix.java == 8 && matrix.arch == 'aarch64'
         run: python3 tests/timezone_directory.py .build/cache/jdk8.tar.gz
+      - name: Check Java 17 compile threshold scaling
+        if: matrix.java == 17 && matrix.arch == 'aarch64'
+        run: python3 tests/compile_threshold.py .build/cache/jdk17.tar.gz
       - name: Check Android HotSpot network enumeration
         if: matrix.java != 8 && matrix.arch == 'aarch64'
         env:

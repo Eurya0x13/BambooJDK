@@ -914,3 +914,29 @@ diff --git a/src/java.desktop/share/native/libawt/awt/medialib/awt_ImagingLib.c 
          printMedialibError(status);
          retStatus = 0;
      }
+diff --git a/src/hotspot/share/compiler/compilerDefinitions.cpp b/src/hotspot/share/compiler/compilerDefinitions.cpp
+--- a/src/hotspot/share/compiler/compilerDefinitions.cpp
++++ b/src/hotspot/share/compiler/compilerDefinitions.cpp
+@@ -130,11 +130,18 @@
+   } else {
+     double v = threshold * scale;
+     assert(v >= 0, "must be");
+-    if (v > max_intx) {
++    if (g_isnan(v) || !g_isfinite(v)) {
+       return max_intx;
+-    } else {
+-      return (intx)(v);
+-    }
++    }
++    int exp;
++    (void) frexp(v, &exp);
++    int max_exp = sizeof(intx) * BitsPerByte - 1;
++    if (exp > max_exp) {
++      return max_intx;
++    }
++    intx r = (intx)(v);
++    assert(r >= 0, "must be");
++    return r;
+   }
+ }
+ 
