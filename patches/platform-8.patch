@@ -1952,3 +1952,16 @@ diff --git a/jdk/src/share/back/error_messages.c b/jdk/src/share/back/error_mess
          CASE_RETURN_TEXT(JVMTI_ERROR_NONE)
          CASE_RETURN_TEXT(JVMTI_ERROR_INVALID_THREAD)
          CASE_RETURN_TEXT(JVMTI_ERROR_INVALID_THREAD_GROUP)
+diff --git a/jdk/src/share/back/eventFilter.c b/jdk/src/share/back/eventFilter.c
+--- a/jdk/src/share/back/eventFilter.c
++++ b/jdk/src/share/back/eventFilter.c
+@@ -518,8 +518,7 @@
+ 
+           case JDWP_REQUEST_MODIFIER(SourceNameMatch): {
+               char* desiredNamePattern = filter->u.SourceNameOnly.sourceNamePattern;
+-              if (!searchAllSourceNames(env, clazz,
+-                           desiredNamePattern) == 1) {
++              if (searchAllSourceNames(env, clazz, desiredNamePattern) != 1) {
+                   /* The name isn't in the SDE; try the sourceName in the ref
+                    * type
+                    */
