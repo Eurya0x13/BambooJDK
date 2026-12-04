@@ -2924,3 +2924,20 @@ diff --git a/jdk/src/share/native/sun/font/layout/LookupProcessor.cpp b/jdk/src/
      if (lookupOrderArray == NULL) {
          success = LE_MEMORY_ALLOCATION_ERROR;
          return;
+diff --git a/hotspot/make/linux/makefiles/rules.make b/hotspot/make/linux/makefiles/rules.make
+--- a/hotspot/make/linux/makefiles/rules.make
++++ b/hotspot/make/linux/makefiles/rules.make
+@@ -161,6 +161,10 @@
+ %.o: %.s
+-	@echo Assembling $<
+-	$(QUIETLY) $(REMOVE_TARGET)
+-	$(QUIETLY) $(AS.S) $(DEPFLAGS) -o $@ $< $(COMPILE_DONE)
++	@echo Assembling $<
++	$(QUIETLY) $(REMOVE_TARGET)
++ifeq ($(USE_CLANG), true)
++	$(QUIETLY) $(filter-out -mno-omit-leaf-frame-pointer -mstack-alignment=16,$(AS.S)) -o $@ $< $(COMPILE_DONE)
++else
++	$(QUIETLY) $(AS.S) $(DEPFLAGS) -o $@ $< $(COMPILE_DONE)
++endif
+ 
+ %.s: %.cpp
