@@ -26,29 +26,18 @@ index 05b9a774b288243fdc8ea5c92ae59ef684690f13..4713daab91f2bcdfbee3f7c42aae0b10
      CFLAGS_OS_DEF_JVM="-D_ALLBSD_SOURCE -D_DARWIN_C_SOURCE -D_XOPEN_SOURCE"
      CFLAGS_OS_DEF_JDK="-D_ALLBSD_SOURCE -D_DARWIN_UNLIMITED_SELECT"
 diff --git a/src/hotspot/cpu/aarch64/aarch64.ad b/src/hotspot/cpu/aarch64/aarch64.ad
-index a842e9fb9d09130ef3d5e3e66cf82bcb91c6cbef..2886b3eb99965533826b7ae8517585a18a3fb8e7 100644
 --- a/src/hotspot/cpu/aarch64/aarch64.ad
 +++ b/src/hotspot/cpu/aarch64/aarch64.ad
-@@ -1758,9 +1758,17 @@ int MachCallStaticJavaNode::ret_addr_offset()
-   return off;
- }
+@@ -1760,7 +1760,7 @@
  
-+#ifdef __ANDROID__
-+#include "android_aarch64.hpp"
-+#endif
-+
  int MachCallDynamicJavaNode::ret_addr_offset()
  {
-+#ifdef __ANDROID__
-+  return android_aarch64::ic_return_offset;
-+#else
-   return 16; // movz, movk, movk, bl
-+#endif
+-  return 16; // movz, movk, movk, bl
++  return MacroAssembler::ic_call_return_offset();
  }
  
  int MachCallRuntimeNode::ret_addr_offset() {
 diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
-index c9a8db901e44a0cb3e6a9aa3c52e1705afd4ad1e..ae0ebccc1c4dee6c1155765e7dc444b9fd87a2d3 100644
 --- a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
 +++ b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
 @@ -29,6 +29,9 @@
@@ -61,9 +50,20 @@ index c9a8db901e44a0cb3e6a9aa3c52e1705afd4ad1e..ae0ebccc1c4dee6c1155765e7dc444b9
  #include "ci/ciEnv.hpp"
  #include "gc/shared/barrierSet.hpp"
  #include "gc/shared/barrierSetAssembler.hpp"
-@@ -856,10 +859,11 @@ void MacroAssembler::c2bool(Register x) {
+@@ -854,13 +857,25 @@
+   cset(x, Assembler::NE);
+ }
  
++int MacroAssembler::ic_call_return_offset() {
++#ifdef __ANDROID__
++  return android_aarch64::ic_return_offset;
++#else
++  return 4 * NativeInstruction::instruction_size; // movz, movk, movk, bl
++#endif
++}
++
  address MacroAssembler::ic_call(address entry, jint method_index) {
++  DEBUG_ONLY(int start = offset();)
    RelocationHolder rh = virtual_call_Relocation::spec(pc(), method_index);
 -  // address const_ptr = long_constant((jlong)Universe::non_oop_word());
 -  // uintptr_t offset;
@@ -72,11 +72,15 @@ index c9a8db901e44a0cb3e6a9aa3c52e1705afd4ad1e..ae0ebccc1c4dee6c1155765e7dc444b9
 +  android_aarch64::emit_ic_value(*this, (uintptr_t)Universe::non_oop_word());
 +#else
    movptr(rscratch2, (uintptr_t)Universe::non_oop_word());
+-  return trampoline_call(Address(entry, rh));
 +#endif
-   return trampoline_call(Address(entry, rh));
++  address call = trampoline_call(Address(entry, rh));
++  assert(!call || offset() - start == ic_call_return_offset(), "incorrect IC return PC");
++  return call;
  }
  
-@@ -1604,6 +1608,9 @@ void MacroAssembler::null_check(Register reg, int offset) {
+ // Implementation of call_VM versions
+@@ -1604,6 +1619,9 @@
  // public methods
  
  void MacroAssembler::mov(Register r, Address dest) {
@@ -86,7 +90,7 @@ index c9a8db901e44a0cb3e6a9aa3c52e1705afd4ad1e..ae0ebccc1c4dee6c1155765e7dc444b9
    code_section()->relocate(pc(), dest.rspec());
    uint64_t imm64 = (uint64_t)dest.target();
    movptr(r, imm64);
-@@ -4477,6 +4484,9 @@ address MacroAssembler::read_polling_page(Register r, relocInfo::relocType rtype
+@@ -4477,6 +4495,9 @@
  }
  
  void MacroAssembler::adrp(Register reg1, const Address &dest, uint64_t &byte_offset) {
@@ -96,6 +100,17 @@ index c9a8db901e44a0cb3e6a9aa3c52e1705afd4ad1e..ae0ebccc1c4dee6c1155765e7dc444b9
    relocInfo::relocType rtype = dest.rspec().reloc()->type();
    uint64_t low_page = (uint64_t)CodeCache::low_bound() >> 12;
    uint64_t high_page = (uint64_t)(CodeCache::high_bound()-1) >> 12;
+diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp
+--- a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp
++++ b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp
+@@ -1114,6 +1114,7 @@
+   }
+ 
+   // Emit the CompiledIC call idiom
++  static int ic_call_return_offset();
+   address ic_call(address entry, jint method_index = 0);
+ 
+ public:
 diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
 index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb82cfeaaeb 100644
 --- a/src/hotspot/os/linux/os_linux.cpp

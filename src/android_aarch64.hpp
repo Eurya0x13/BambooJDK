@@ -6,22 +6,21 @@
 
 namespace android_aarch64 {
 
-// The virtual call consists of a literal load, a branch over the aligned
-// 64-bit cached value, a padding instruction and the call itself.
+// virtual_call_Relocation records the address of the ldr. NativeMovConstReg
+// follows its PC-relative displacement to read or update the full-width slot.
+// One nop keeps the return PC at a fixed offset for either call-site alignment.
 enum { ic_return_offset = 6 * sizeof(uint32_t) };
 
 inline void emit_ic_value(MacroAssembler& masm, uintptr_t value) {
-    DEBUG_ONLY(int start = masm.offset();)
     Label literal, call;
     masm.ldr(rscratch2, literal);
     masm.b(call);
-    bool pad_before = (masm.offset() % wordSize) != 0;
+    const bool pad_before = ((uintptr_t)masm.pc() % wordSize) != 0;
     if (pad_before) masm.nop();
     masm.bind(literal);
     masm.emit_int64((int64_t)value);
     if (!pad_before) masm.nop();
     masm.bind(call);
-    assert(masm.offset() - start + sizeof(uint32_t) == ic_return_offset, "incorrect IC return PC");
 }
 
 // External runtime data has a fixed address for the lifetime of the code.

@@ -1,22 +1,12 @@
 diff --git a/hotspot/src/cpu/aarch64/vm/aarch64.ad b/hotspot/src/cpu/aarch64/vm/aarch64.ad
-index 7341ddf87f9cb51399647331b06956cebc11cfda..e77bc5bdb642cf03cc700797f2d1dc8858f031d2 100644
 --- a/hotspot/src/cpu/aarch64/vm/aarch64.ad
 +++ b/hotspot/src/cpu/aarch64/vm/aarch64.ad
-@@ -1387,9 +1387,17 @@ int MachCallStaticJavaNode::ret_addr_offset()
-   return off;
- }
+@@ -1389,7 +1389,7 @@
  
-+#ifdef __ANDROID__
-+#include "android_aarch64.hpp"
-+#endif
-+
  int MachCallDynamicJavaNode::ret_addr_offset()
  {
-+#ifdef __ANDROID__
-+  return android_aarch64::ic_return_offset;
-+#else
-   return 16; // movz, movk, movk, bl
-+#endif
+-  return 16; // movz, movk, movk, bl
++  return MacroAssembler::ic_call_return_offset();
  }
  
  int MachCallRuntimeNode::ret_addr_offset() {
@@ -38,9 +28,20 @@ diff --git a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp b/hotspot/src
  #include "interpreter/interpreter.hpp"
  
  #include "compiler/disassembler.hpp"
-@@ -782,10 +784,11 @@
+@@ -780,13 +782,25 @@
+   cset(x, Assembler::NE);
+ }
  
++int MacroAssembler::ic_call_return_offset() {
++#ifdef __ANDROID__
++  return android_aarch64::ic_return_offset;
++#else
++  return 4 * NativeInstruction::instruction_size; // movz, movk, movk, bl
++#endif
++}
++
  address MacroAssembler::ic_call(address entry) {
++  DEBUG_ONLY(int start = offset();)
    RelocationHolder rh = virtual_call_Relocation::spec(pc());
 -  // address const_ptr = long_constant((jlong)Universe::non_oop_word());
 -  // unsigned long offset;
@@ -49,11 +50,15 @@ diff --git a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp b/hotspot/src
 +  android_aarch64::emit_ic_value(*this, (uintptr_t)Universe::non_oop_word());
 +#else
    movptr(rscratch2, (uintptr_t)Universe::non_oop_word());
+-  return trampoline_call(Address(entry, rh));
 +#endif
-   return trampoline_call(Address(entry, rh));
++  address call = trampoline_call(Address(entry, rh));
++  assert(!call || offset() - start == ic_call_return_offset(), "incorrect IC return PC");
++  return call;
  }
  
-@@ -1427,6 +1430,9 @@
+ // Implementation of call_VM versions
+@@ -1427,6 +1441,9 @@
  // public methods
  
  void MacroAssembler::mov(Register r, Address dest) {
@@ -63,7 +68,7 @@ diff --git a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp b/hotspot/src
    code_section()->relocate(pc(), dest.rspec());
    u_int64_t imm64 = (u_int64_t)dest.target();
    movptr(r, imm64);
-@@ -4006,6 +4012,9 @@
+@@ -4006,6 +4023,9 @@
  }
  
  void MacroAssembler::adrp(Register reg1, const Address &dest, unsigned long &byte_offset) {
@@ -73,6 +78,17 @@ diff --git a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.cpp b/hotspot/src
    relocInfo::relocType rtype = dest.rspec().reloc()->type();
    unsigned long low_page = (unsigned long)CodeCache::low_bound() >> 12;
    unsigned long high_page = (unsigned long)(CodeCache::high_bound()-1) >> 12;
+diff --git a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.hpp b/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.hpp
+--- a/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.hpp
++++ b/hotspot/src/cpu/aarch64/vm/macroAssembler_aarch64.hpp
+@@ -1037,6 +1037,7 @@
+   }
+ 
+   // Emit the CompiledIC call idiom
++  static int ic_call_return_offset();
+   address ic_call(address entry);
+ 
+ public:
 diff --git a/hotspot/src/os/linux/vm/os_linux.cpp b/hotspot/src/os/linux/vm/os_linux.cpp
 --- a/hotspot/src/os/linux/vm/os_linux.cpp
 +++ b/hotspot/src/os/linux/vm/os_linux.cpp

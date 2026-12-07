@@ -47,29 +47,18 @@ index c9eb87fa7c4021f1f69a77fe3fe1005bcad95cb2..fef2854eaa8ee13387a29b28549e24f1
  #   Filter relevant linker flags disallowing unresolved symbols as we cannot
  #   build-time decide to which library to link against (libawt_headless or
 diff --git a/src/hotspot/cpu/aarch64/aarch64.ad b/src/hotspot/cpu/aarch64/aarch64.ad
-index 48ed893f2a6f6da6aa94375bece3b36c3e41b178..a93a05dec952f412dc19b8d26061a0c89d1759a2 100644
 --- a/src/hotspot/cpu/aarch64/aarch64.ad
 +++ b/src/hotspot/cpu/aarch64/aarch64.ad
-@@ -1635,9 +1635,17 @@ int MachCallStaticJavaNode::ret_addr_offset()
-   return off;
- }
+@@ -1637,7 +1637,7 @@
  
-+#ifdef __ANDROID__
-+#include "android_aarch64.hpp"
-+#endif
-+
  int MachCallDynamicJavaNode::ret_addr_offset()
  {
-+#ifdef __ANDROID__
-+  return android_aarch64::ic_return_offset;
-+#else
-   return 16; // movz, movk, movk, bl
-+#endif
+-  return 16; // movz, movk, movk, bl
++  return MacroAssembler::ic_call_return_offset();
  }
  
  int MachCallRuntimeNode::ret_addr_offset() {
 diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
-index 6576a180d1f599c09edf7a5b95f50164a50395ba..10bd1a516755de65e01ba459c36448c7148c85d2 100644
 --- a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
 +++ b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
 @@ -25,6 +25,9 @@
@@ -82,19 +71,34 @@ index 6576a180d1f599c09edf7a5b95f50164a50395ba..10bd1a516755de65e01ba459c36448c7
  #include "ci/ciEnv.hpp"
  #include "code/compiledIC.hpp"
  #include "compiler/compileTask.hpp"
-@@ -1010,7 +1013,11 @@ void MacroAssembler::c2bool(Register x) {
+@@ -1008,10 +1011,25 @@
+   cset(x, Assembler::NE);
+ }
  
++int MacroAssembler::ic_call_return_offset() {
++#ifdef __ANDROID__
++  return android_aarch64::ic_return_offset;
++#else
++  return 4 * NativeInstruction::instruction_size; // movz, movk, movk, bl
++#endif
++}
++
  address MacroAssembler::ic_call(address entry, jint method_index) {
++  DEBUG_ONLY(int start = offset();)
    RelocationHolder rh = virtual_call_Relocation::spec(pc(), method_index);
 +#ifdef __ANDROID__
 +  android_aarch64::emit_ic_value(*this, (uintptr_t)Universe::non_oop_word());
 +#else
    movptr(rscratch2, (intptr_t)Universe::non_oop_word());
+-  return trampoline_call(Address(entry, rh));
 +#endif
-   return trampoline_call(Address(entry, rh));
++  address call = trampoline_call(Address(entry, rh));
++  assert(!call || offset() - start == ic_call_return_offset(), "incorrect IC return PC");
++  return call;
  }
  
-@@ -2244,6 +2251,9 @@ void MacroAssembler::null_check(Register reg, int offset) {
+ int MacroAssembler::ic_check_size() {
+@@ -2244,6 +2262,9 @@
  // public methods
  
  void MacroAssembler::mov(Register r, Address dest) {
@@ -104,7 +108,7 @@ index 6576a180d1f599c09edf7a5b95f50164a50395ba..10bd1a516755de65e01ba459c36448c7
    code_section()->relocate(pc(), dest.rspec());
    uint64_t imm64 = (uint64_t)dest.target();
    movptr(r, imm64);
-@@ -5749,6 +5759,9 @@ address MacroAssembler::read_polling_page(Register r, relocInfo::relocType rtype
+@@ -5749,6 +5770,9 @@
  }
  
  void MacroAssembler::adrp(Register reg1, const Address &dest, uint64_t &byte_offset) {
@@ -114,6 +118,17 @@ index 6576a180d1f599c09edf7a5b95f50164a50395ba..10bd1a516755de65e01ba459c36448c7
    relocInfo::relocType rtype = dest.rspec().reloc()->type();
    uint64_t low_page = (uint64_t)CodeCache::low_bound() >> 12;
    uint64_t high_page = (uint64_t)(CodeCache::high_bound()-1) >> 12;
+diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp
+--- a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp
++++ b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp
+@@ -1373,6 +1373,7 @@
+   }
+ 
+   // Emit the CompiledIC call idiom
++  static int ic_call_return_offset();
+   address ic_call(address entry, jint method_index = 0);
+   static int ic_check_size();
+   int ic_check(int end_alignment);
 diff --git a/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java b/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java
 index 44e957f54fb0649342adb621498893360a15c5d9..806c7d7b13f25c3dfd48dd8afac6dd1dc70aca5a 100644
 --- a/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java
