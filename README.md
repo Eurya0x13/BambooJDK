@@ -248,6 +248,27 @@ unregistering with `(env, 0, 0, NULL, 0, 0)` on the helper. Keep both
 threads and their registration data live until the last peer call returns.
 Complete unregistration before detaching the helper.
 
+On ARM64, an SDK that accepts `gw_jni_set_slot_router_v1` can also export
+`gw_jni_set_array_router_v1` with the same signature. Register a borrowed
+thread with the latter callback to let HotSpot cache primitive array
+copies. Use the live Host JNI table for Get and Release, including CheckJNI
+and any JVMTI interceptors. Disable the SDK's own pool on this route.
+Older SDKs can keep their existing registration.
+
+HotSpot shares 16 small buffers of 1 KiB each and up to eight large buffers
+of 1–8 MiB each, capped at 32 MiB for large buffers. Other sizes and pool
+misses use normal allocation. A caller with a valid array reference can
+release a copy on another attached thread, even after route withdrawal.
+`JNI_COMMIT` copies back and keeps the buffer until a final release.
+`EBUSY` leaves the pool active. Successful Stop permanently closes it,
+frees idle large buffers and defers freeing outstanding ones until return.
+Small storage stays mapped with libjvm. A second Start after successful
+Stop returns `EALREADY`.
+
+Run `python3 tests/jni_array_cache.py /path/to/jdk21.tar.gz` with the
+OpenJDK source archive for host sanitizer tests. Add `--arm64` to run the
+same cases with a cross compiler and QEMU.
+
 Java 21 builds produce a matching `.guest.json` next to the archive.
 It records the ABI, loader version, interface family and SHA-256 digests
 of libjava, libjvm and lib/modules. ARM64 includes `guest_runtime=1`,
