@@ -30,12 +30,80 @@ On Java 8, 17 and 21, a compiled virtual call can cache a `CompiledICHolder*`. T
 
 ## Guest JNI on Java 21
 
-The Android Java 21 port supports glibc-worker through an optional loader
-table in libjava. Ordinary JVM startup and platform JNI libraries work
-without an installed table. The host still supplies the glibc-worker SDK,
-selects the verified runtime and enables `GW_HOST_VM_ADAPTER`. Install only
-while native loading is idle. Close Guest modules and stop native calls
-before removing the table.
+Android Java 21 on ARM64 can start glibc-worker directly from libjava.
+Ordinary JVM startup and platform JNI libraries work without a bridge.
+The host verifies the runtime, loads the matching bridge DSO and resolves
+these libjava exports on the selected HotSpot VM.
+
+```c
+jint BambooJDK_StartGuestV1(JNIEnv *env, void *bridge_dso_handle,
+                            const void *runtime_config);
+jint BambooJDK_StopGuestV1(JNIEnv *env);
+jint BambooJDK_ArmGuestExitV1(JNIEnv *env);
+```
+
+Pass a real `dlopen` handle and a `gw_host_runtime_config` pointer with
+`GW_HOST_VM_ADAPTER` clear in the bridge flags. The direct path requires
+the V1 loader table through `retire` and the `gw_jni_get_guest_stubs_v1` export.
+It has no jvm-jni dependency. Only `GW_PASS` from open delegates to the
+platform loader. Guest unload and failed publication both use `retire`.
+
+With `guest_hotspot_loader=1`, HotSpot owns the loader table. The libjava
+ClassLoader natives call `JVM_BambooLoadGuestV1`, `JVM_BambooFindGuestV1`
+and `JVM_BambooUnloadGuestV1` in JNI native state. HotSpot's typed
+`os::dll_load_jni`, `os::dll_lookup_jni` and `os::dll_unload_jni` use the
+registered backend for GNU images. It runs Guest JNI lifecycle callbacks
+and resolves a symbol plus method descriptor to a Host trampoline. A
+descriptorless lookup of a Guest handle returns no address. Retired Guest
+tags stay out of Bionic even after Stop. Builtins, agents, VM libraries
+and platform handles keep their usual paths. Deploy the matching libjava
+and libjvm together.
+
+These calls are synchronous and return zero on success or an errno value
+on failure. Start once from an attached thread while native loading is
+idle. libjava attaches a dedicated daemon pthread (`BambooGuestOwner`)
+to the selected VM for startup and shutdown. The calling thread can then
+run application JNI. Bridge helper classes must be visible to the system
+class loader. Keep the configuration valid until Start returns and follow
+the SDK lifetime requirements for resources referenced by the configuration.
+
+By default, call Stop explicitly from any attached thread of the same VM
+after quiescing calls and closing Guest modules. A busy stop leaves the daemon and all installed
+routes active. Finish outstanding work and retry. A successful stop detaches
+and joins the daemon. Keep the bridge mapped for the VM lifetime.
+
+Concurrent and reentrant lifecycle calls return `EBUSY`. Repeated Start
+after success returns `EALREADY`, including after shutdown. Pass an
+environment with no pending exception. Check both the return code and
+pending Java exceptions on return. libjava transfers exceptions raised on
+the daemon to the caller. A bridge failure after it claims initialization
+is terminal for the process.
+
+When the SDK exports `int gw_host_runtime_detach_v1(JNIEnv *)`, a successful
+direct start registers it for JNI `DetachCurrentThread`. HotSpot calls it on
+the detaching pthread, after checking for Java frames and before leaving
+native state. The SDK determines whether this thread owns an application
+context. A nonzero result returns `JNI_ERR` with the thread still attached.
+Resolve the cause before retrying detach. Successful Stop unregisters the
+callback. For an older SDK, explicitly release the application's idle Guest
+context with `gw_host_runtime_release_thread` before detaching while active.
+
+An embedder may instead arm a single stop request for `DestroyJavaVM`.
+Before calling Arm, prevent new producers, drain calls, close modules and
+ensure Java shutdown hooks will make no Guest calls. Arm cannot verify this
+promise. Call it on an attached thread of the same VM before starting VM
+destruction. An inactive runtime or a duplicate Arm returns `EALREADY`.
+Successful explicit Stop cancels an outstanding request.
+
+After Java shutdown hooks finish, an armed VM synchronously requests Stop
+once, before HotSpot teardown. A busy or failed stop produces a warning.
+VM destruction continues without retries or forced module retirement.
+Use explicit Stop when the host needs to observe and retry errors.
+Arm has no effect on `System.exit`, `Runtime.halt` or an embedded main
+returning without `DestroyJavaVM`.
+
+For compatibility, hosts using the legacy adapter can still enable
+`GW_HOST_VM_ADAPTER` and install their own table instead of calling Start.
 
 `BambooJDK_ExchangeGuestLoaderV1` accepts one owner. During JNI lookup,
 HotSpot supplies the method descriptor to the Guest resolver, including
@@ -57,9 +125,17 @@ typedef struct {
 jint JVM_BambooExchangeGuestStubsV1(const BambooGuestStubs *expected,
                                    const BambooGuestStubs *next);
 jlong JVM_BambooGuestWrapperCountV1(void);
+jlong JVM_BambooGuestInlineCountV1(void);
 ```
 
-Set `version` to 1 and `size` to 32. Pass `(NULL, table)` to install into
+Start selects the newest available getter in order V3, V2, V1. The V1
+symbol remains mandatory. A null result selects ordinary JNI dispatch.
+A malformed table fails startup. Neither case retries an older ABI.
+V1 and V2 tables occupy 32 bytes. The V3 getter
+`gw_jni_get_guest_stubs_v3` returns a 48-byte table with a version 3
+prefix followed by the SDK's Host `enter` and `leave` function pointers.
+
+Pass `(NULL, table)` to install into
 an empty registry or `(table, NULL)` to remove the same owner. The exchange
 returns `JNI_OK` on success and `JNI_ERR` for invalid input or an ownership
 mismatch. The immutable descriptor references 2,048 consecutive 16-byte
@@ -68,17 +144,57 @@ dispatch entry.
 
 For an exact stub entry, a compiled JNI wrapper passes the address of the
 corresponding slot in x17 to dispatch. The bridge reads the current binding
-from that slot on each call. The interpreter and other native targets use
-their usual entry points. Removal affects future wrapper generation only.
+from that slot on each call. Version 2 additionally passes a `void **` in
+x15 pointing to a zero-initialized field on the current JavaThread.
+Only that carrier pthread may use the field to cache the stable address
+of its `gw_carrier_tls`. The cache expires with the JavaThread. Never store
+a module, a binding or a recyclable context there, or retain the field
+address across detach. Version 1 leaves x15 unspecified.
+Other native targets use their usual entry points. Removing a table affects
+future compiled wrappers and subsequent interpreter calls.
 Keep the descriptor, code and slot storage resident for the VM lifetime
 and synchronize binding changes with active calls. The counter increments
 once per successfully generated guest wrapper, including regeneration,
 and stays unchanged during invocation.
 
+For V3, x15 addresses three consecutive zero-initialized words on the
+carrier. The first retains the V2 TLS cache. The SDK publishes and
+restores Guest SP and domain in the other two words for each nested
+inline call. Android ARM64 product wrappers can emit the stack switch
+for unsynchronized JNI methods with up to six integral arguments after
+the receiver or class, and an integral or void result. This includes
+CheckJNI. Other shapes and tagged FP slots use V2-compatible dispatch.
+`JVM_BambooGuestInlineCountV1` counts successfully generated wrappers
+containing the inline path, including any later using tagged dispatch.
+
+On ARM64 product builds, `guest_interpreter=1` also enables V3 selection
+at each interpreted native call, including `-Xint`. Only exact entries of
+the currently registered table qualify. The SDK must allocate slots only
+for methods with no stack arguments and mark all floating-point arguments
+or results in the slot's low bit. Tagged slots use dispatch. Other slots
+pass all integer argument registers through the SDK's reference conversion.
+V1 and V2 keep the original interpreter call path. The wrapper counters
+exclude interpreted calls.
+
+V3 inline calls from both compiled and interpreted methods reuse the JNI
+local reference frame that HotSpot owns for the native invocation. HotSpot
+reclaims its local references on native return. The SDK skips its extra
+lazy `PushLocalFrame` for these calls. It still honors explicit Guest
+`PushLocalFrame` and `PopLocalFrame` calls, converts references to and from
+tokens, and retires tokens at their original scope boundaries. The SDK
+also keeps its signal router checks and platform entry and exit hooks.
+It publishes the Host thread pointer for signal handling and restores the
+previous state on return, including during nested calls.
+
 Java 21 builds produce a matching `.guest.json` next to the archive.
 It records the ABI, loader version, interface family and SHA-256 digests
-of libjava, libjvm and lib/modules. ARM64 includes `guest_stubs=1` after
-the build verifies both wrapper exports. Supply the reviewed manifest to
+of libjava, libjvm and lib/modules. ARM64 includes `guest_runtime=1`,
+`guest_hotspot_loader=1`, `guest_inline=1`, `guest_interpreter=1`, `guest_stubs=1`,
+`guest_tls=1`, `guest_owner=1` for the daemon lifecycle
+owner, `guest_detach=1` for SDK detach negotiation and `guest_exit=1` for
+opt-in shutdown. These describe the JRE's capabilities.
+The selected SDK determines whether fast stubs and TLS caching are active.
+Supply the reviewed manifest to
 glibc-worker's borrowed JNI test with `--bamboo-profile` and extract the
 matching archive for `--jre`. Verify the archive and manifest together
 before pinning them in a launcher.
