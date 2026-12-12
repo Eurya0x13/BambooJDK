@@ -1059,6 +1059,105 @@ diff --git a/src/hotspot/os_cpu/linux_aarch64/os_linux_aarch64.cpp b/src/hotspot
  
          ShouldNotReachHere();
  
+@@ -391,9 +398,72 @@
+   return 0;
+ }
+ 
++#if defined(__ANDROID__)
++// AArch64 SIMD structure accesses are single-copy atomic per naturally
++// aligned element (Arm ARM DDI 0487F.b B2.2.1). Match the Java element
++// width, including when the ends have different cache-line offsets.
++#define BAMBOO_COPY_BLOCK(regs, bytes)                                     \
++  asm volatile("ld1 {" regs "}, [%0], #" #bytes "\n\t"                     \
++               "st1 {" regs "}, [%1], #" #bytes                             \
++               : "+&r"(from), "+&r"(to)                                    \
++               :                                                           \
++               : "v0", "v1", "v2", "v3", "memory")
++
++template <typename T>
++static ALWAYSINLINE void bamboo_conjoint_atomic(const T* from, T* to, size_t count) {
++  static_assert(sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8, "unsupported element size");
++  // Use the original address order for disjoint copies, but ignore Android
++  // top-byte tags when detecting aliases. Access only the original pointers.
++  constexpr uintptr_t mask = UINT64_C(0x00ffffffffffffff);
++  const uintptr_t delta = ((uintptr_t)to - (uintptr_t)from) & mask;
++  if ((uintptr_t)from > (uintptr_t)to && delta / sizeof(T) >= count) {
++    const T* end = count == 0 ? from : from + count;
++    while (from < end) {
++      *(to++) = *(from++);
++    }
++  } else if (count != 0 && delta != 0) {
++    if (delta / sizeof(T) < count) {
++      do {
++        --count;
++        __atomic_store_n(to + count, __atomic_load_n(from + count, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
++      } while (count != 0);
++      return;
++    }
++    if (((-delta) & mask) / sizeof(T) >= count) {
++      while (count >= 64 / sizeof(T)) {
++        if (sizeof(T) == 2) {
++          BAMBOO_COPY_BLOCK("v0.8h, v1.8h, v2.8h, v3.8h", 64);
++        } else if (sizeof(T) == 4) {
++          BAMBOO_COPY_BLOCK("v0.4s, v1.4s, v2.4s, v3.4s", 64);
++        } else {
++          BAMBOO_COPY_BLOCK("v0.2d, v1.2d, v2.2d, v3.2d", 64);
++        }
++        count -= 64 / sizeof(T);
++      }
++      if (count >= 32 / sizeof(T)) {
++        if (sizeof(T) == 2) {
++          BAMBOO_COPY_BLOCK("v0.8h, v1.8h", 32);
++        } else if (sizeof(T) == 4) {
++          BAMBOO_COPY_BLOCK("v0.4s, v1.4s", 32);
++        } else {
++          BAMBOO_COPY_BLOCK("v0.2d, v1.2d", 32);
++        }
++        count -= 32 / sizeof(T);
++      }
++    }
++    // Short tail or forward overlap with different tags.
++    for (size_t i = 0; i < count; ++i) {
++      __atomic_store_n(to + i, __atomic_load_n(from + i, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
++    }
++  }
++}
++
++#undef BAMBOO_COPY_BLOCK
++#else
+ static inline void atomic_copy64(const volatile void *src, volatile void *dst) {
+   *(jlong *) dst = *(const jlong *) src;
+ }
++#endif
+ 
+ extern "C" {
+   int SpinPause() {
+@@ -413,6 +483,17 @@
+     return 1;
+   }
+ 
++#if defined(__ANDROID__)
++  void _Copy_conjoint_jshorts_atomic(const jshort* from, jshort* to, size_t count) {
++    bamboo_conjoint_atomic(from, to, count);
++  }
++  void _Copy_conjoint_jints_atomic(const jint* from, jint* to, size_t count) {
++    bamboo_conjoint_atomic(from, to, count);
++  }
++  void _Copy_conjoint_jlongs_atomic(const jlong* from, jlong* to, size_t count) {
++    bamboo_conjoint_atomic(from, to, count);
++  }
++#else
+   void _Copy_conjoint_jshorts_atomic(const jshort* from, jshort* to, size_t count) {
+     if (from > to) {
+       const jshort *end = from + count;
+@@ -456,6 +537,7 @@
+         atomic_copy64(from--, to--);
+     }
+   }
++#endif
+ 
+   void _Copy_arrayof_conjoint_bytes(const HeapWord* from,
+                                     HeapWord* to,
 diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.cpp
 --- a/src/hotspot/os/posix/os_posix.cpp
 +++ b/src/hotspot/os/posix/os_posix.cpp
