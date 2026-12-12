@@ -2199,7 +2199,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
    void do_type(BasicType type) {
      switch (type) {
      case T_CHAR:        push_int((_ap++)->c); break;
-@@ -849,7 +891,7 @@
+@@ -849,11 +891,27 @@
  
   public:
    JNI_ArgumentPusherArray(jmethodID method_id, const jvalue *rap)
@@ -2208,16 +2208,43 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
      set_ap(rap);
    }
  
-@@ -869,7 +911,7 @@
++#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
++ private:
++  // Keep the overflow signature stream out of the shared A call sites.
++  NOINLINE void push_stream() {
++    do_parameters_on(this);
++  }
++
++ public:
++  ALWAYSINLINE void push_arguments_on(JavaCallArguments* arguments) override final {
++    if (!fp_is_valid(_fingerprint)) {
++      _arguments = arguments;
++      push_stream();
++      return;
++    }
++#else
+   virtual void push_arguments_on(JavaCallArguments* arguments) {
++#endif
+     _arguments = arguments;
+     do_parameters_on(this);
+   }
+@@ -868,8 +926,14 @@
  
  
+ 
++#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
++// Share one invoke body per pusher type across all JNI result types.
++template <typename Pusher>
++static void jni_invoke_static(JNIEnv *env, JavaValue* result, jobject receiver, JNICallType call_type, jmethodID method_id, Pusher *args, TRAPS) {
++#else
  static void jni_invoke_static(JNIEnv *env, JavaValue* result, jobject receiver, JNICallType call_type, jmethodID method_id, JNI_ArgumentPusher *args, TRAPS) {
 -  methodHandle method(THREAD, Method::resolve_jmethod_id(method_id));
++#endif
 +  methodHandle method(THREAD, args->prepare_method(method_id));
  
    // Create object to hold arguments for the JavaCall, and associate it with
    // the jni parser
-@@ -882,7 +924,7 @@
+@@ -882,7 +946,7 @@
    // Fill out JavaCallArguments object
    args->push_arguments_on(&java_args);
    // Initialize result type
@@ -2226,7 +2253,21 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  
    // Invoke the method. Result is returned as oop.
    JavaCalls::call(result, method, &java_args, CHECK);
-@@ -904,7 +946,7 @@
+@@ -894,7 +958,13 @@
+ }
+ 
+ 
++#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
++// Share one invoke body per pusher type across all JNI result types.
++template <typename Pusher>
++static void jni_invoke_nonstatic(JNIEnv *env, JavaValue* result, jobject receiver, JNICallType call_type, jmethodID method_id, Pusher *args, TRAPS) {
++#else
+ static void jni_invoke_nonstatic(JNIEnv *env, JavaValue* result, jobject receiver, JNICallType call_type, jmethodID method_id, JNI_ArgumentPusher *args, TRAPS) {
++#endif
+   oop recv = JNIHandles::resolve(receiver);
+   if (recv == nullptr) {
+     THROW(vmSymbols::java_lang_NullPointerException());
+@@ -904,7 +974,7 @@
    int number_of_parameters;
    Method* selected_method;
    {
@@ -2235,7 +2276,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
      number_of_parameters = m->size_of_parameters();
      InstanceKlass* holder = m->method_holder();
      if (call_type != JNI_VIRTUAL) {
-@@ -944,7 +986,7 @@
+@@ -944,7 +1014,7 @@
    // Fill out JavaCallArguments object
    args->push_arguments_on(&java_args);
    // Initialize result type
@@ -2244,7 +2285,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  
    // Invoke the method. Result is returned as oop.
    JavaCalls::call(result, method, &java_args, CHECK);
-@@ -3397,6 +3439,291 @@
+@@ -3397,6 +3467,291 @@
  };
  
  
@@ -2536,7 +2577,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  // For jvmti use to modify jni function table.
  // Java threads in native contiues to run until it is transitioned
  // to VM at safepoint. Before the transition or before it is blocked
-@@ -3413,6 +3740,11 @@
+@@ -3413,6 +3768,11 @@
  }
  
  void quicken_jni_functions() {
@@ -2548,7 +2589,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
    // Replace Get<Primitive>Field with fast versions
    if (UseFastJNIAccessors && !VerifyJNIFields && !CheckJNICalls) {
      address func;
-@@ -3874,6 +4206,31 @@
+@@ -3874,6 +4234,31 @@
  }
  
  
@@ -2580,7 +2621,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  jint JNICALL jni_DetachCurrentThread(JavaVM *vm)  {
    HOTSPOT_JNI_DETACHCURRENTTHREAD_ENTRY(vm);
    if (vm_created == NOT_CREATED) {
-@@ -3904,6 +4261,13 @@
+@@ -3904,6 +4289,13 @@
      // Can't detach a thread that's running java, that can't work.
      return JNI_ERR;
    }
