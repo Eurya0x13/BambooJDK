@@ -102,6 +102,38 @@ MAKE(jshort, Short)
 MAKE(jlong, Long)
 MAKE(jfloat, Float)
 MAKE(jdouble, Double)
+
+// Exercise the real CheckJNI wrapper. Fail the second allocation only,
+// after the unchecked Get has already returned a buffer.
+static jint* original;
+static int guard_attempts, aborts;
+static void* check_jni_wrap_copy_array(JavaThread*, Arr*, void* copy) {
+  original = static_cast<jint*>(copy);
+  ++guard_attempts;
+  return nullptr;
+}
+static void check_abort(JNIEnv* env, jintArray array, jint* copy, jint mode) {
+  assert(copy == original && mode == JNI_ABORT);
+  ++aborts;
+  jni_ReleaseIntArrayElements(env, array, copy, mode);
+}
+static struct {
+  decltype(&jni_GetIntArrayElements) GetIntArrayElements = jni_GetIntArrayElements;
+  decltype(&jni_ReleaseIntArrayElements) ReleaseIntArrayElements = check_abort;
+} unchecked;
+#define JNI_ENTRY_CHECKED(type, fn) type fn { JavaThread* thr = env;
+#define IN_VM(code)
+#define functionEnter(thr)
+#define functionExit(thr)
+#define UNCHECKED() (&unchecked)
+#include "checked.inc"
+WRAPPER_GetScalarArrayElements(T_INT, jint, Int)
+#undef UNCHECKED
+#undef functionExit
+#undef functionEnter
+#undef IN_VM
+#undef JNI_ENTRY_CHECKED
+
 // Exercise the production loader's Start and Stop functions with mock SDK callbacks.
 #define JNIEXPORT
 #define JNICALL
@@ -181,14 +213,38 @@ void test(Get get, Release put) {
     a.vm_array_cache = true;
   }
 }
-int main(int argc, char**) {
+static void test_guard_oom(JavaThread* owner) {
+  std::vector<jint> data(min_large / sizeof(jint), 51);
+  Arr array{257, data.data()};
+  fail = 1;
+  assert(!checked_jni_GetIntArrayElements(owner, &array, nullptr));
+  assert(!guard_attempts && !aborts && !live);
+  for (int len : {0, 256, 257, static_cast<int>(data.size())}) {
+    array.n = len;
+    int before = aborts;
+    assert(!checked_jni_GetIntArrayElements(owner, &array, nullptr));
+    assert(aborts == before + 1 && aborts == guard_attempts);
+    for (auto& slot : small) assert(slot.state == idle);
+    for (auto& slot : large) assert(slot.state == idle);
+  }
+  stop(owner);
+  assert(!reserved && !live);
+  puts("PASS CheckJNI guard OOM rolls back empty, cached and ordinary copies exactly once");
+}
+
+int main(int argc, char** argv) {
   JavaThread t{true}, plain{false};
   auto raw = bamboo_elements_alloc<int>(&t, 128);
   assert(live == 1);
   bamboo_elements_free(raw, 128);
   assert(!live);
   start(&t);
+  if (argc > 1 && !strcmp(argv[1], "guard-oom")) {
+    test_guard_oom(&t);
+    return 0;
+  }
   if (argc > 1) {
+    assert(!strcmp(argv[1], "stop-during-allocation"));
     stall = 1;
     jbyte* pointer = nullptr;
     std::thread allocating([&] {
