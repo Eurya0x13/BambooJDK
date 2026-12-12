@@ -2393,12 +2393,12 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  
    // Invoke the method. Result is returned as oop.
    JavaCalls::call(result, method, &java_args, CHECK);
-@@ -2404,6 +2474,185 @@
+@@ -2404,6 +2474,224 @@
  
  
  
 +#if defined(__ANDROID__) && defined(AARCH64)
-+// Only C-heap buffers are cached. No oop, handle, SDK state or JavaThread
++// Only native buffers are cached. No oop, handle, SDK state or JavaThread
 +// survives the JNI entry. A lease belongs to its pointer, not its caller.
 +// No VM transition, lock, unbounded wait or callback while holding a lease.
 +namespace BambooArrayCache {
@@ -2465,7 +2465,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
 +    void give_back() {
 +      // Keep the closed bit if Stop raced the outstanding lease.
 +      unsigned old = __atomic_fetch_and(&state, ~unsigned(leased), __ATOMIC_RELEASE);
-+      assert((old & leased) != 0, "invalid small array lease");
++      assert((old & leased) != 0, "invalid static array lease");
 +      (void)old;
 +    }
 +
@@ -2475,11 +2475,14 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
 +  };
 +  static SmallSlot small[count];
 +
-+  static void* acquire_small(JavaThread* thread) {
-+    // Mix the aligned JavaThread address. Probe once around the ring,
-+    // falling back to an ordinary allocation if all slots are busy.
++  static ALWAYSINLINE size_t first_slot(JavaThread* thread) {
++    // Mix the aligned JavaThread address before probing the selected pool.
 +    static_assert(count == 16, "update the four-bit hash");
-+    size_t first = (reinterpret_cast<uintptr_t>(thread) * 0x9e3779b97f4a7c15ULL) >> 60;
++    return (reinterpret_cast<uintptr_t>(thread) * 0x9e3779b97f4a7c15ULL) >> 60;
++  }
++
++  static void* acquire_small(JavaThread* thread) {
++    const size_t first = first_slot(thread);
 +    for (size_t n = 0; n < count; ++n) {
 +      size_t i = (first + n) & (count - 1);
 +      if (small[i].claim()) return storage[i];
@@ -2491,6 +2494,38 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
 +    const uintptr_t off = reinterpret_cast<uintptr_t>(buf) - reinterpret_cast<uintptr_t>(storage);
 +    if (off >= sizeof(storage) || off % small_size != 0) return false;
 +    small[off / small_size].give_back();
++    return true;
++  }
++
++  // A separate demand-zero range keeps medium leases from evicting small
++  // ones. Offset successive buffers by an extra cache line pair so the
++  // starts do not all have the same page offset. No payload writes at Stop.
++  static constexpr size_t medium_size = 16 * 1024;
++  static constexpr size_t medium_stride = medium_size + 128;
++  alignas(128) static unsigned char medium_storage[count][medium_stride];
++  static SmallSlot medium[count];
++
++  static NOINLINE void* acquire_medium(JavaThread* thread) {
++    const size_t first = first_slot(thread);
++    // Keep the bounded collision path out of the per-type entry points.
++#ifdef __clang__
++#pragma clang loop unroll(disable)
++#endif
++    for (size_t n = 0; n < count; ++n) {
++      const size_t i = (first + n) & (count - 1);
++      if (medium[i].claim()) return medium_storage[i];
++    }
++    return nullptr;
++  }
++
++  static bool release_medium(void* buf) {
++    // Total padding is less than one payload, so a shift gives the exact
++    // slot for valid starts. Reject foreign, interior and padding pointers.
++    static_assert(count * (medium_stride - medium_size) < medium_size, "too much padding");
++    const uintptr_t off = reinterpret_cast<uintptr_t>(buf) - reinterpret_cast<uintptr_t>(medium_storage);
++    const size_t i = off / medium_size;
++    if (i >= count || off != i * medium_stride) return false;
++    medium[i].give_back();
 +    return true;
 +  }
 +
@@ -2545,6 +2580,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
 +  using namespace BambooArrayCache;
 +  __atomic_store_n(&enabled, false, __ATOMIC_RELEASE);
 +  for (SmallSlot& slot : small) slot.stop();
++  for (SmallSlot& slot : medium) slot.stop();
 +  for (Slot& slot : large) slot.stop();
 +}
 +#endif
@@ -2557,6 +2593,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
 +    size_t bytes = sizeof(T) * (size_t)len;
 +    void* p = nullptr;
 +    if (bytes <= small_size) p = acquire_small(thread);
++    else if (bytes <= medium_size) p = acquire_medium(thread);
 +    else if (bytes >= min_large && bytes <= max_large) p = acquire_large(bytes);
 +    if (p != nullptr) return static_cast<T*>(p);
 +  }
@@ -2570,7 +2607,9 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
 +  // Release may run on a different thread or after route removal or Stop.
 +  using namespace BambooArrayCache;
 +  size_t bytes = sizeof(T) * (size_t)len;
-+  if (bytes <= small_size && release_small(buf)) return;
++  if (bytes <= small_size) {
++    if (release_small(buf)) return;
++  } else if (bytes <= medium_size && release_medium(buf)) return;
 +  if (bytes >= min_large && bytes <= max_large && release(large, buf)) return;
 +#endif
 +  FreeHeap(buf);
@@ -2579,7 +2618,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  #define DEFINE_GETSCALARARRAYELEMENTS(ElementTag,ElementType,Result, Tag \
                                        , EntryProbe, ReturnProbe) \
  \
-@@ -2424,7 +2673,7 @@
+@@ -2424,7 +2712,7 @@
      result = (ElementType*)get_bad_address(); \
    } else { \
      /* JNI Specification states return null on OOM */                    \
@@ -2588,7 +2627,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
      if (result != nullptr) {                                             \
        /* copy the array to the c chunk */                                \
        ArrayAccess<>::arraycopy_to_native(a, typeArrayOopDesc::element_offset<ElementType>(0), \
-@@ -2479,7 +2728,7 @@
+@@ -2479,7 +2767,7 @@
        ArrayAccess<>::arraycopy_from_native(buf, a, typeArrayOopDesc::element_offset<ElementType>(0), len); \
      } \
      if ((mode == 0) || (mode == JNI_ABORT)) { \
@@ -2597,7 +2636,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
      } \
    } \
    ReturnProbe; \
-@@ -3397,6 +3646,305 @@
+@@ -3397,6 +3685,305 @@
  };
  
  
@@ -2903,7 +2942,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  // For jvmti use to modify jni function table.
  // Java threads in native contiues to run until it is transitioned
  // to VM at safepoint. Before the transition or before it is blocked
-@@ -3413,6 +3961,11 @@
+@@ -3413,6 +4000,11 @@
  }
  
  void quicken_jni_functions() {
@@ -2915,7 +2954,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
    // Replace Get<Primitive>Field with fast versions
    if (UseFastJNIAccessors && !VerifyJNIFields && !CheckJNICalls) {
      address func;
-@@ -3874,6 +4427,31 @@
+@@ -3874,6 +4466,31 @@
  }
  
  
@@ -2947,7 +2986,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  jint JNICALL jni_DetachCurrentThread(JavaVM *vm)  {
    HOTSPOT_JNI_DETACHCURRENTTHREAD_ENTRY(vm);
    if (vm_created == NOT_CREATED) {
-@@ -3904,6 +4482,13 @@
+@@ -3904,6 +4521,13 @@
      // Can't detach a thread that's running java, that can't work.
      return JNI_ERR;
    }
