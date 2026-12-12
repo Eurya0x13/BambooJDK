@@ -1200,7 +1200,7 @@ index 57cc9fe..ce77448 100644
 diff --git a/make/data/hotspot-symbols/symbols-unix b/make/data/hotspot-symbols/symbols-unix
 --- a/make/data/hotspot-symbols/symbols-unix
 +++ b/make/data/hotspot-symbols/symbols-unix
-@@ -61,6 +61,19 @@
+@@ -61,6 +61,20 @@
  JVM_FindClassFromCaller
  JVM_FindClassFromClass
  JVM_FindLibraryEntry
@@ -1215,6 +1215,7 @@ diff --git a/make/data/hotspot-symbols/symbols-unix b/make/data/hotspot-symbols/
 +JVM_BambooExchangeGuestStubsV1
 +JVM_BambooGuestWrapperCountV1
 +JVM_BambooGuestInlineCountV1
++JVM_BambooChangeEnvRouterV1
 +JVM_BambooSetGuestDetachV1
 +JVM_BambooSetGuestExitV1
  JVM_FindLoadedClass
@@ -1299,7 +1300,7 @@ diff --git a/src/hotspot/share/prims/nativeLookup.cpp b/src/hotspot/share/prims/
 diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.base/share/native/libjava/NativeLibraries.c
 --- a/src/java.base/share/native/libjava/NativeLibraries.c
 +++ b/src/java.base/share/native/libjava/NativeLibraries.c
-@@ -31,10 +31,64 @@
+@@ -31,10 +31,68 @@
  #include "jni_util.h"
  #include "jlong.h"
  #include "jvm.h"
@@ -1334,6 +1335,10 @@ diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.bas
 +typedef int (*GuestStart)(JNIEnv *, const struct gw_host_runtime_config *);
 +typedef int (*GuestShutdown)(void);
 +typedef int (*GuestDetach)(JNIEnv *);
++typedef int (*GuestEnvRouter)(JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t);
++typedef int (*GuestSetEnvRouter)(GuestEnvRouter);
++extern int JNICALL JVM_BambooChangeEnvRouterV1(
++    JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t);
 +typedef jint (JNICALL *GuestExit)(JNIEnv *);
 +extern void JNICALL JVM_BambooSetGuestDetachV1(GuestDetach);
 +extern jint JNICALL JVM_BambooSetGuestExitV1(GuestExit);
@@ -1364,7 +1369,7 @@ diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.bas
  
  static jfieldID handleID;
  static jfieldID jniVersionID;
-@@ -42,22 +96,288 @@
+@@ -42,22 +100,292 @@
  
  static jboolean initIDs(JNIEnv *env)
  {
@@ -1462,7 +1467,11 @@ diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.bas
 +        api, start, stop, JNU_GetStringPlatformCharsStrict,
 +        JNU_ReleaseStringPlatformChars, guestPublish, guestFailure
 +    };
-+    int rc = JVM_BambooStartLoaderV1(env, &runtime, config);
++    // The SDK may opt into the resident VM callback before it creates any
++    // carriers. A setter failure follows the same rollback as failed start.
++    GuestSetEnvRouter offer = (GuestSetEnvRouter)dlsym(bridge, "gw_jni_set_env_router_v1");
++    int rc = offer ? offer(JVM_BambooChangeEnvRouterV1) : 0;
++    if (!rc) rc = JVM_BambooStartLoaderV1(env, &runtime, config);
 +    if (rc) {
 +        if (stubs && JVM_BambooExchangeGuestStubsV1(stubs, NULL) != JNI_OK) return EIO;
 +        return rc;
@@ -1660,7 +1669,7 @@ diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.bas
  
  /*
   * Support for finding JNI_On(Un)Load_<lib_name> if it exists.
-@@ -120,6 +440,10 @@
+@@ -120,6 +448,10 @@
      jthrowable cause;
      void * handle;
      jboolean loaded = JNI_FALSE;
@@ -1671,7 +1680,7 @@ diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.bas
  
      if (!initIDs(env))
          return JNI_FALSE;
-@@ -195,6 +519,7 @@
+@@ -195,6 +527,7 @@
      JNI_OnUnload_t JNI_OnUnload;
      const char *cname;
  
@@ -1679,7 +1688,7 @@ diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.bas
      if (!initIDs(env))
          return;
      cname = JNU_GetStringPlatformChars(env, name, 0);
-@@ -228,6 +553,7 @@
+@@ -228,6 +561,7 @@
  {
      const char *cname;
      jlong res;
@@ -1989,7 +1998,7 @@ diff --git a/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp b/src/hotspot/cpu
 diff --git a/src/hotspot/share/runtime/javaThread.hpp b/src/hotspot/share/runtime/javaThread.hpp
 --- a/src/hotspot/share/runtime/javaThread.hpp
 +++ b/src/hotspot/share/runtime/javaThread.hpp
-@@ -1150,7 +1150,23 @@
+@@ -1150,7 +1150,40 @@
  private:
    LockStack _lock_stack;
  
@@ -2002,6 +2011,23 @@ diff --git a/src/hotspot/share/runtime/javaThread.hpp b/src/hotspot/share/runtim
 +    void* guest_sp;
 +    void* domain;
 +  } _bamboo_carrier = {};
++
++ public:
++  // Only the owning pthread registers a borrowed stack. Keep this separate
++  // from the SDK's three-word V3 state, which changes on nested calls.
++  struct BambooEnvRoute {
++    uintptr_t low;
++    uintptr_t high;
++    JNIEnv* private_env;
++    uintptr_t owner_tp;
++  };
++ private:
++  BambooEnvRoute _bamboo_env_route = {};
++ public:
++  BambooEnvRoute* bamboo_env_route() { return &_bamboo_env_route; }
++  static ByteSize bamboo_env_route_offset() {
++    return byte_offset_of(JavaThread, _bamboo_env_route);
++  }
 +#endif
 +
  public:
@@ -2046,7 +2072,206 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
    {
      _arguments = nullptr;
    }
-@@ -3874,6 +3894,31 @@
+@@ -3397,6 +3417,186 @@
+ };
+ 
+ 
++#if defined(__ANDROID__) && defined(AARCH64)
++// One immutable table for all registered carriers. No stack frame, calls or
++// compiler TLS before classification: both domains can have the same TP.
++// x16 holds the byte offset, including the four reserved entries. Preserve
++// x1..x8, FP arguments, stacked/variadic arguments, x18 and the caller's LR.
++static_assert(sizeof(JNINativeInterface_) == 235 * sizeof(void*) &&
++              offsetof(JNINativeInterface_, IsVirtualThread) == 234 * sizeof(void*),
++              "update the ARM64 JNI router for new JNI slots");
++extern "C" {
++  extern JNINativeInterface_ bamboo_env_table;
++  __attribute__((visibility("hidden"))) JNINativeInterface_* bamboo_host_table;
++  extern char bamboo_env_first[], bamboo_env_limit[];
++}
++
++asm(R"(
++  .pushsection .data.rel.ro.bamboo_env,"aw",%progbits
++  .balign 8
++  .hidden bamboo_env_table
++  .global bamboo_env_table
++  .type bamboo_env_table,%object
++bamboo_env_table:
++  .zero 32
++  .popsection
++  .pushsection .text.bamboo_env,"ax",%progbits
++  .balign 16
++  .hidden bamboo_env_first, bamboo_env_limit
++  .global bamboo_env_first, bamboo_env_limit
++bamboo_env_first:
++  .set bamboo_offset,32
++  .rept 231
++1:
++  hint #34
++  mov x16, #bamboo_offset
++  b bamboo_route_jni
++  .pushsection .data.rel.ro.bamboo_env,"aw",%progbits
++  .xword 1b
++  .popsection
++  .set bamboo_offset,bamboo_offset+8
++  .endr
++bamboo_env_limit:
++  .popsection
++)");
++
++// A cached entry may be invoked on another registered carrier, on an
++// ordinary Host thread, or with a standalone GNU pthread's private env.
++// Only the first two are embedded in JavaThread. Never guess a domain
++// from TP alone, or send an unknown stack to HotSpot.
++static_assert(offsetof(JavaThread::BambooEnvRoute, owner_tp) ==
++              offsetof(JavaThread::BambooEnvRoute, private_env) + sizeof(void*),
++              "load the private environment and owner as a pair");
++extern "C" __attribute__((used, naked, visibility("hidden")))
++void bamboo_route_jni() {
++  asm volatile(R"(
++    cbz x0, 8f
++    ldar x17, [x0]
++    adrp x9, bamboo_env_table
++    add x9, x9, :lo12:bamboo_env_table
++    // Speculate only the address arithmetic. A cached entry can receive a
++    // standalone private env, so its JavaThread fields must never be read.
++    add x11, x0, %[route_delta]
++    cmp x17, x9
++    b.ne 4f
++    ldp x14, x15, [x11, %[priv]]
++    ldp x12, x13, [x11]
++    mrs x10, tpidr_el0
++    cmp x15, x10
++    b.ne 8f
++    cmp sp, x12
++    b.lo 3f
++    cmp sp, x13
++    b.hs 3f
++    cbz x14, 8f
++    ldr x17, [x14]
++6:
++    // The registered Guest path falls through. Keep both acquire loads
++    // and fill one target-load latency slot with the final ABI adjustment.
++    cbz x17, 8f
++    add x17, x17, x16
++    ldar x17, [x17]
++    mov x0, x14
++    cbz x17, 8f
++    br x17
++3:
++    adrp x17, bamboo_host_table
++    ldr x17, [x17, :lo12:bamboo_host_table]
++    b 5f
++4:
++    adrp x9, bamboo_host_table
++    ldr x9, [x9, :lo12:bamboo_host_table]
++    cmp x17, x9
++    b.ne 7f
++5:
++    sub x10, x0, %[env]
++    ldr x11, [x10, %[base]]
++    ldr x12, [x10, %[size]]
++    cmp sp, x11
++    b.hs 8f
++    sub x11, x11, x12
++    cmp sp, x11
++    b.lo 8f
++7:
++    mov x14, x0
++    b 6b
++8:
++    // A signal/foreign stack cannot safely enter the VM or throw. Return
++    // JNI_ERR for status APIs, -1 for capacity, null/zero otherwise.
++    movi v0.16b, #0
++    mov x0, #-1
++    cmp x16, %[throw_api]
++    b.eq 9f
++    cmp x16, %[thrownew]
++    b.eq 9f
++    cmp x16, %[push]
++    b.eq 9f
++    cmp x16, %[ensure]
++    b.eq 9f
++    cmp x16, %[capacity]
++    b.eq 9f
++    sub x16, x16, %[reg]
++    cmp x16, %[last]
++    b.ls 9f
++    mov x0, xzr
++9:
++    ret
++  )" : :
++    [env] "i"(in_bytes(JavaThread::jni_environment_offset())),
++    [route_delta] "i"(in_bytes(JavaThread::bamboo_env_route_offset()) -
++                      in_bytes(JavaThread::jni_environment_offset())),
++    [priv] "i"(offsetof(JavaThread::BambooEnvRoute, private_env)),
++    [base] "i"(in_bytes(Thread::stack_base_offset())),
++    [size] "i"(in_bytes(Thread::stack_size_offset())),
++    [throw_api] "i"(offsetof(JNINativeInterface_, Throw)),
++    [thrownew] "i"(offsetof(JNINativeInterface_, ThrowNew)),
++    [push] "i"(offsetof(JNINativeInterface_, PushLocalFrame)),
++    [ensure] "i"(offsetof(JNINativeInterface_, EnsureLocalCapacity)),
++    [capacity] "i"(offsetof(JNINativeInterface_, GetDirectBufferCapacity)),
++    [reg] "i"(offsetof(JNINativeInterface_, RegisterNatives)),
++    [last] "i"(offsetof(JNINativeInterface_, GetJavaVM) -
++               offsetof(JNINativeInterface_, RegisterNatives)));
++}
++
++// Reject copies of the router as JVMTI replacement targets.
++bool bamboo_contains_router(const JNINativeInterface_* table) {
++  const uintptr_t first = (uintptr_t)bamboo_env_first;
++  const uintptr_t limit = (uintptr_t)bamboo_env_limit;
++  for (size_t i = 4; i < sizeof(*table) / sizeof(void*); i++) {
++    uintptr_t slot;
++    memcpy(&slot, (const char*)table + i * sizeof(void*), sizeof(slot));
++    if (slot >= first && slot < limit) return true;
++  }
++  return false;
++}
++
++extern "C" JNIEXPORT int JNICALL
++JVM_BambooChangeEnvRouterV1(JNIEnv* env, uintptr_t low, uintptr_t high,
++                            JNIEnv* private_env, size_t slots) {
++  Thread* current = Thread::current_or_null();
++  if (current == nullptr || !current->is_Java_thread()) return EPERM;
++  JavaThread* jt = JavaThread::cast(current);
++  if (jt->jni_environment() != env || !jt->is_in_full_stack((address)&current)) return EPERM;
++  JavaThread::BambooEnvRoute* route = jt->bamboo_env_route();
++  if (low == 0 && high == 0 && private_env == nullptr && slots == 0) {
++    if (env->functions != &bamboo_env_table) return ENOENT;
++    __atomic_store_n(&env->functions, bamboo_host_table, __ATOMIC_RELEASE);
++    *route = {};
++    return 0;
++  }
++  if (env->functions != bamboo_host_table) return EBUSY;
++  if (low == 0 || low >= high || ((low | high) & 15) != 0 ||
++      (low < (uintptr_t)jt->stack_base() && high > (uintptr_t)jt->stack_end()) ||
++      private_env == nullptr || private_env == env || slots != 235 ||
++      private_env->functions == nullptr || private_env->functions == bamboo_host_table ||
++      private_env->functions == &bamboo_env_table ||
++      bamboo_contains_router(private_env->functions)) return EINVAL;
++  *route = {low, high, private_env, (uintptr_t)__builtin_thread_pointer()};
++  __atomic_store_n(&env->functions, &bamboo_env_table, __ATOMIC_RELEASE);
++  return 0;
++}
++#endif
++
+ // For jvmti use to modify jni function table.
+ // Java threads in native contiues to run until it is transitioned
+ // to VM at safepoint. Before the transition or before it is blocked
+@@ -3413,6 +3613,11 @@
+ }
+ 
+ void quicken_jni_functions() {
++#if defined(__ANDROID__) && defined(AARCH64)
++  // Pin the table address once, never its entries. Fast getters and
++  // JVMTI replacements keep updating this same live table.
++  bamboo_host_table = jni_functions();
++#endif
+   // Replace Get<Primitive>Field with fast versions
+   if (UseFastJNIAccessors && !VerifyJNIFields && !CheckJNICalls) {
+     address func;
+@@ -3874,6 +4079,31 @@
  }
  
  
@@ -2078,7 +2303,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  jint JNICALL jni_DetachCurrentThread(JavaVM *vm)  {
    HOTSPOT_JNI_DETACHCURRENTTHREAD_ENTRY(vm);
    if (vm_created == NOT_CREATED) {
-@@ -3904,6 +3949,13 @@
+@@ -3904,6 +4134,13 @@
      // Can't detach a thread that's running java, that can't work.
      return JNI_ERR;
    }
@@ -2558,4 +2783,37 @@ diff --git a/src/hotspot/cpu/aarch64/templateInterpreterGenerator_aarch64.cpp b/
 +#endif
    return entry_point;
  }
+ 
+diff --git a/src/hotspot/share/prims/jvmtiEnv.cpp b/src/hotspot/share/prims/jvmtiEnv.cpp
+--- a/src/hotspot/share/prims/jvmtiEnv.cpp
++++ b/src/hotspot/share/prims/jvmtiEnv.cpp
+@@ -3803,9 +3803,16 @@
+   //
+ 
+ 
++#if defined(__ANDROID__) && defined(AARCH64)
++extern bool bamboo_contains_router(const JNINativeInterface_* table);
++#endif
++
+ // function_table - pre-checked for null
+ jvmtiError
+ JvmtiEnv::SetJNIFunctionTable(const jniNativeInterface* function_table) {
++#if defined(__ANDROID__) && defined(AARCH64)
++  if (bamboo_contains_router(function_table)) return JVMTI_ERROR_ILLEGAL_ARGUMENT;
++#endif
+   // Copy jni function table at safepoint.
+   VM_JNIFunctionTableCopier copier(function_table);
+   VMThread::execute(&copier);
+@@ -3820,7 +3827,12 @@
+   *function_table=(jniNativeInterface*)jvmtiMalloc(sizeof(jniNativeInterface));
+   if (*function_table == nullptr)
+     return JVMTI_ERROR_OUT_OF_MEMORY;
++#if defined(__ANDROID__) && defined(AARCH64)
++  // Agents must chain to the effective Host functions, never the router.
++  memcpy(*function_table, jni_functions(), sizeof(jniNativeInterface));
++#else
+   memcpy(*function_table,(JavaThread::current())->get_jni_functions(),sizeof(jniNativeInterface));
++#endif
+   return JVMTI_ERROR_NONE;
+ } /* end GetJNIFunctionTable */
  

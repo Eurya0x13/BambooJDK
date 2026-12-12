@@ -100,6 +100,8 @@ def guest_profile(arch, replacements, ndk):
                 profile["guest_runtime"] = 1
                 if b"gw_jni_get_guest_stubs_v3\0" not in image:
                     raise ValueError(f"{rel} missing Guest inline negotiation")
+                if b"gw_jni_set_env_router_v1\0" not in image:
+                    raise ValueError(f"{rel} missing Guest JNIEnv negotiation")
                 profile["guest_tls"] = 1
                 profile["guest_owner"] = 1
             if key == "libjvm" and arch == "aarch64":
@@ -112,6 +114,8 @@ def guest_profile(arch, replacements, ndk):
                 required.add("JVM_BambooGuestInlineCountV1")
                 profile["guest_inline"] = 1
                 profile["guest_interpreter"] = 1
+                required.add("JVM_BambooChangeEnvRouterV1")
+                profile["guest_env_router"] = 1
                 profile["guest_stubs"] = 1
                 profile["guest_detach"] = 1
                 profile["guest_exit"] = 1

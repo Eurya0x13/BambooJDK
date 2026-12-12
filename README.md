@@ -180,17 +180,49 @@ V3 inline calls from both compiled and interpreted methods reuse the JNI
 local reference frame that HotSpot owns for the native invocation. HotSpot
 reclaims its local references on native return. The SDK skips its extra
 lazy `PushLocalFrame` for these calls. It still honors explicit Guest
-`PushLocalFrame` and `PopLocalFrame` calls, converts references to and from
-tokens, and retires tokens at their original scope boundaries. The SDK
+`PushLocalFrame` and `PopLocalFrame` calls. In compatibility mode the SDK converts
+references to and from tokens and retires them at their scope boundaries. The SDK
 also keeps its signal router checks and platform entry and exit hooks.
 It publishes the Host thread pointer for signal handling and restores the
 previous state on return, including during nested calls.
+
+### Shared JNI environment on ARM64
+
+With `guest_env_router=1`, libjava offers the optional SDK symbol
+`gw_jni_set_env_router_v1` a resident HotSpot callback before runtime start.
+A missing symbol preserves the existing behavior. A setter error aborts
+startup and rolls back stub registration. The SDK chooses the mode.
+`GW_HOST_VM_ENV` (16) shares the real per-thread JNIEnv address.
+Adding `GW_HOST_VM_HANDLES` (32) selects native JNI references in supporting
+SDKs. Use standard JNI local, global and weak reference lifetimes in that
+mode. HotSpot may reuse a deleted or expired handle address. Use token
+mode for SDK stale-reference diagnostics.
+
+The callback takes `(JNIEnv *env, uintptr_t low, uintptr_t high,
+JNIEnv *private_env, size_t slots)` and returns zero or a positive errno.
+Register from the owning Host thread before exposing its environment.
+The interval is [low, high), disjoint from the Host stack and 16-byte
+aligned. The private environment and its 235-slot table including the
+four reserved entries must remain live until the last callback drains.
+Unregister with `(env, 0, 0, NULL, 0)` before releasing that state.
+Each JavaThread owns its routing state. Terminated threads need no lookup
+or cross-thread cleanup by the VM.
+
+Cached router entries use the calling environment and current stack.
+Guest calls tail-call the SDK with its private environment. Host callbacks
+use the current checked or unchecked JNI table, including JVMTI updates.
+Unknown stacks on routed threads cannot enter either implementation and
+receive failure defaults. JNI calls from signal handlers are unsupported.
+Use JVMTI GetJNIFunctionTable to save the original Host functions when
+installing hooks. SetJNIFunctionTable rejects direct router entries.
+A hook that calls a cached router for its own slot can still recurse.
+Raw functions cached before registration retain their original ABI.
 
 Java 21 builds produce a matching `.guest.json` next to the archive.
 It records the ABI, loader version, interface family and SHA-256 digests
 of libjava, libjvm and lib/modules. ARM64 includes `guest_runtime=1`,
 `guest_hotspot_loader=1`, `guest_inline=1`, `guest_interpreter=1`, `guest_stubs=1`,
-`guest_tls=1`, `guest_owner=1` for the daemon lifecycle
+`guest_env_router=1`, `guest_tls=1`, `guest_owner=1` for the daemon lifecycle
 owner, `guest_detach=1` for SDK detach negotiation and `guest_exit=1` for
 opt-in shutdown. These describe the JRE's capabilities.
 The selected SDK determines whether fast stubs and TLS caching are active.
