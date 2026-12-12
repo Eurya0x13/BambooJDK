@@ -67,6 +67,13 @@ run application JNI. Bridge helper classes must be visible to the system
 class loader. Keep the configuration valid until Start returns and follow
 the SDK lifetime requirements for resources referenced by the configuration.
 
+With `guest_process_init=1`, the attached owner initializes
+`java.lang.ProcessImpl` before calling into the SDK. This lets the JDK
+complete its existing SIGCHLD setup before the runtime snapshots signal
+dispositions. Initialization failures reach the Start caller before
+loader publication. Take the snapshot during runtime startup, after the
+bridge DSO has been opened.
+
 By default, call Stop explicitly from any attached thread of the same VM
 after quiescing calls and closing Guest modules. A busy stop leaves the daemon and all installed
 routes active. Finish outstanding work and retry. A successful stop detaches
@@ -128,12 +135,22 @@ jlong JVM_BambooGuestWrapperCountV1(void);
 jlong JVM_BambooGuestInlineCountV1(void);
 ```
 
-Start selects the newest available getter in order V3, V2, V1. The V1
+Start selects the newest available getter in order V5, V3, V2, V1. The V1
 symbol remains mandatory. A null result selects ordinary JNI dispatch.
 A malformed table fails startup. Neither case retries an older ABI.
 V1 and V2 tables occupy 32 bytes. The V3 getter
 `gw_jni_get_guest_stubs_v3` returns a 48-byte table with a version 3
 prefix followed by the SDK's Host `enter` and `leave` function pointers.
+
+With `guest_inline_v5=1`, the optional `gw_jni_get_guest_stubs_v5` returns
+the same layout with version 5. Version 4 remains reserved. V5 keeps
+the first 24 bytes of scratch storage (Guest environment, SP and domain)
+and passes the carrier address as the fifth argument to enter. The SDK
+owns bytes 0 through 575. HotSpot reserves bytes 576 through 607 in each
+frame. After enter succeeds, the wrapper or interpreter saves the previous
+SP and domain and publishes the new pair. It restores the previous pair
+before calling leave. A failed enter skips both publication and leave.
+Only V3 lets the SDK manage the pair and use the entire 608-byte frame.
 
 Pass `(NULL, table)` to install into
 an empty registry or `(table, NULL)` to remove the same owner. The exchange
@@ -157,8 +174,8 @@ and synchronize binding changes with active calls. The counter increments
 once per successfully generated guest wrapper, including regeneration,
 and stays unchanged during invocation.
 
-For V3, x15 addresses three consecutive zero-initialized words on the
-carrier. The first retains the V2 TLS cache. The SDK publishes and
+For V3 and V5, x15 addresses three consecutive zero-initialized words on the
+carrier. The first retains the V2 TLS cache. In V3 the SDK publishes and
 restores Guest SP and domain in the other two words for each nested
 inline call. Android ARM64 product wrappers can emit the stack switch
 for unsynchronized JNI methods with up to six integral arguments after
@@ -167,7 +184,7 @@ CheckJNI. Other shapes and tagged FP slots use V2-compatible dispatch.
 `JVM_BambooGuestInlineCountV1` counts successfully generated wrappers
 containing the inline path, including any later using tagged dispatch.
 
-On ARM64 product builds, `guest_interpreter=1` also enables V3 selection
+On ARM64 product builds, `guest_interpreter=1` also enables V3 and V5 selection
 at each interpreted native call, including `-Xint`. Only exact entries of
 the currently registered table qualify. The SDK must allocate slots only
 for methods with no stack arguments and mark all floating-point arguments
@@ -176,7 +193,7 @@ pass all integer argument registers through the SDK's reference conversion.
 V1 and V2 keep the original interpreter call path. The wrapper counters
 exclude interpreted calls.
 
-V3 inline calls from both compiled and interpreted methods reuse the JNI
+V3 and V5 inline calls from both compiled and interpreted methods reuse the JNI
 local reference frame that HotSpot owns for the native invocation. HotSpot
 reclaims its local references on native return. The SDK skips its extra
 lazy `PushLocalFrame` for these calls. It still honors explicit Guest
@@ -217,6 +234,19 @@ Use JVMTI GetJNIFunctionTable to save the original Host functions when
 installing hooks. SetJNIFunctionTable rejects direct router entries.
 A hook that calls a cached router for its own slot can still recurse.
 Raw functions cached before registration retain their original ABI.
+
+With `guest_peer_router=1`, libjava also offers an optional
+`gw_jni_set_peer_router_v1` callback. Its arguments are the helper's real
+environment, the GNU peer stack bounds, its private environment, slot
+count and the peer's `uintptr_t` thread pointer. Register on the attached
+Bionic helper before handing out the environment. Only that helper's
+thread pointer and stack can enter HotSpot. The peer must match both its
+registered thread pointer and its own stack to enter the SDK's RPC path.
+Both environments share the same router entry addresses, so cached
+entries work across borrowed and paired calls. Drain peer use before
+unregistering with `(env, 0, 0, NULL, 0, 0)` on the helper. Keep both
+threads and their registration data live until the last peer call returns.
+Complete unregistration before detaching the helper.
 
 Java 21 builds produce a matching `.guest.json` next to the archive.
 It records the ABI, loader version, interface family and SHA-256 digests
