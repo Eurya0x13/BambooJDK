@@ -3427,3 +3427,20 @@ diff --git a/src/hotspot/cpu/aarch64/javaFrameAnchor_aarch64.hpp b/src/hotspot/c
  
  public:
    // Each arch must define reset, save, restore
+diff --git a/src/hotspot/share/prims/jniCheck.cpp b/src/hotspot/share/prims/jniCheck.cpp
+--- a/src/hotspot/share/prims/jniCheck.cpp
++++ b/src/hotspot/share/prims/jniCheck.cpp
+@@ -1658,7 +1658,12 @@
+                                                                   array, \
+                                                                   isCopy); \
+     if (result != nullptr) { \
+-      result = (ElementType *) check_jni_wrap_copy_array(thr, array, result); \
++      ElementType *original = result; \
++      result = (ElementType *) check_jni_wrap_copy_array(thr, array, original); \
++      /* The caller cannot release a copy it never received. */ \
++      if (result == nullptr) { \
++        UNCHECKED()->Release##Result##ArrayElements(env, array, original, JNI_ABORT); \
++      } \
+     } \
+     functionExit(thr); \
+     return result; \
