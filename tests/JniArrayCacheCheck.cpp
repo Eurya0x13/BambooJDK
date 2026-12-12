@@ -12,6 +12,8 @@
 #include <thread>
 #include <algorithm>
 #define AARCH64 1
+#define ALWAYSINLINE inline __attribute__((always_inline))
+#define NOINLINE __attribute__((noinline))
 #define __ANDROID__ 1
 using jbyte = signed char;
 using jboolean = unsigned char;
@@ -22,7 +24,9 @@ struct JavaThread {
 };
 using JNIEnv = JavaThread;
 static std::atomic<int> live{0}, fail{0}, stall{0};
+static std::atomic<int> allocations{0};
 static void* alloc(size_t n) {
+  ++allocations;
   if (fail.load() > 0 && fail.fetch_sub(1) > 0) return nullptr;
   if (n == 7000000 && stall == 1) {
     stall = 2;
@@ -184,21 +188,24 @@ template <class T, class Get, class Release>
 void test(Get get, Release put) {
   JavaThread a{true}, b{false};
   jboolean c = 9;
-  T data[1025] = {};
+  constexpr int limit = 16384 / int(sizeof(T));
+  T data[limit+1] = {};
   Arr t{0, data};
   auto p = get(&a, &t, &c);
   assert(p == get_bad_address() && !c);
   put(&b, &t, p, 0);
-  for (int n : {1, 1024 / int(sizeof(T)), 1024 / int(sizeof(T)) + 1}) {
+  for (int n : {1, 1024 / int(sizeof(T)), 1024 / int(sizeof(T)) + 1, 4096 / int(sizeof(T)), limit - 1, limit, limit + 1}) {
     t.n = n;
     data[n - 1] = 5;
     p = get(&a, &t, &c);
+    assert(live == (n > limit ? 1 : 0));
     assert(p && c && p[n - 1] == 5);
     p[n - 1] = 7;
     put(&a, &t, p, JNI_COMMIT);
     assert(data[n - 1] == 7);
     p[n - 1] = 8;
     T* q = get(&a, &t, nullptr);
+    assert(live == (n > limit ? 2 : 0));
     assert(q && p != q && q[n - 1] == 7);
     q[n - 1] = 9;
     put(&b, &t, q, 0);
@@ -213,18 +220,78 @@ void test(Get get, Release put) {
     a.vm_array_cache = true;
   }
 }
+// Saturate both independent pools on a thread that exits before release.
+static void test_medium(JavaThread* owner, JavaThread* host) {
+  static_assert(medium_size == 16384 && sizeof(medium) == 16 * 128);
+  assert((uintptr_t(medium_storage) & 127) == 0);
+  std::vector<jbyte> data(medium_size + 1, 39);
+  Arr a{1025, data.data()};
+  auto ordinary = jni_GetByteArrayElements(host, &a, nullptr);
+  assert(ordinary && live == 1 && !release_medium(ordinary));
+  jni_ReleaseByteArrayElements(owner, &a, ordinary, JNI_ABORT);
+  assert(!live);
+
+  const int before = allocations;
+  for (int i = 0; i < 10000; ++i) {
+    a.n = 1025 + (i * 113) % (16384 - 1024);
+    jbyte* p = jni_GetByteArrayElements(owner, &a, nullptr);
+    assert(p && p[0] == 39 && p[a.n - 1] == 39);
+    jni_ReleaseByteArrayElements(owner, &a, p, JNI_ABORT);
+  }
+  assert(allocations == before && !live && !reserved);
+
+  Arr tiny{1024, data.data()};
+  a.n = 16384;
+  jbyte* m[16];
+  jbyte* s[16];
+  std::thread source([&] {
+    JavaThread src{true};
+    for (int i = 0; i < 16; ++i) {
+      m[i] = jni_GetByteArrayElements(&src, &a, nullptr);
+      s[i] = jni_GetByteArrayElements(&src, &tiny, nullptr);
+      assert(m[i] && s[i] && std::find(m, m+i, m[i]) == m+i);
+      assert(!release_medium(m[i]+1) && !release_medium(m[i]+medium_size));
+      assert(!release_medium(s[i]) && !release_small(m[i]));
+      m[i][a.n-1] = jbyte(i);
+    }
+    src.vm_array_cache = false;
+  });
+  source.join();
+  assert(allocations == before && !live && !reserved);
+  fail = 1;
+  jboolean copy = 9;
+  assert(!jni_GetByteArrayElements(owner, &a, &copy) && copy == 9 && !fail);
+  auto overflow = jni_GetByteArrayElements(owner, &a, &copy);
+  assert(copy && live == 1 && overflow);
+  jni_ReleaseByteArrayElements(host, &a, overflow, JNI_ABORT);
+  for (int i = 15; i >= 0; --i) {
+    assert(m[i][a.n-1] == i);
+    jni_ReleaseByteArrayElements(host, &a, m[i], JNI_COMMIT);
+    assert(data.back() == 39 && data[a.n-1] == i);
+    for (int j = 0; j <= i; ++j)
+      assert(m[j][a.n-1] == j);
+    jni_ReleaseByteArrayElements(host, &a, m[i], JNI_ABORT);
+    jni_ReleaseByteArrayElements(host, &tiny, s[i], JNI_ABORT);
+  }
+  for (auto& slot : medium) assert(slot.state == idle);
+  assert(!live && !reserved);
+  puts("PASS independent 16+16 leases, 10000 hot pairs without allocation, OOM at saturation, "
+       "producer exit, Host release and COMMIT");
+}
+
 static void test_guard_oom(JavaThread* owner) {
   std::vector<jint> data(min_large / sizeof(jint), 51);
-  Arr array{257, data.data()};
+  Arr array{4097, data.data()};
   fail = 1;
   assert(!checked_jni_GetIntArrayElements(owner, &array, nullptr));
   assert(!guard_attempts && !aborts && !live);
-  for (int len : {0, 256, 257, static_cast<int>(data.size())}) {
+  for (int len : {0, 256, 257, 1024, 4096, 4097, static_cast<int>(data.size())}) {
     array.n = len;
     int before = aborts;
     assert(!checked_jni_GetIntArrayElements(owner, &array, nullptr));
     assert(aborts == before + 1 && aborts == guard_attempts);
     for (auto& slot : small) assert(slot.state == idle);
+    for (auto& slot : medium) assert(slot.state == idle);
     for (auto& slot : large) assert(slot.state == idle);
   }
   stop(owner);
@@ -267,8 +334,9 @@ int main(int argc, char** argv) {
   assert(live == 1);
   bamboo_elements_free(raw, 128);
   assert(!live);
-  int xs[257] = {};
-  Arr arr{257, xs};
+  test_medium(&t, &plain);
+  int xs[4097] = {};
+  Arr arr{4097, xs};
   jboolean copied = 9;
   fail = 1;
   assert(!jni_GetIntArrayElements(&t, &arr, &copied) && copied == 9);
@@ -339,6 +407,9 @@ int main(int argc, char** argv) {
   arr.n = 64;
   auto late = jni_GetIntArrayElements(&t, &arr, nullptr);
   late[63] = 42;
+  Arr mid{4096, xs};
+  auto late_mid = jni_GetIntArrayElements(&t, &mid, nullptr);
+  late_mid[4095] = 43;
   std::atomic<int> ready{0}, runs{0};
   std::vector<std::thread> w;
   for (int n = 0; n < 24; n++)
@@ -346,12 +417,13 @@ int main(int argc, char** argv) {
       JavaThread tt{true};
       ++ready;
       for (int i = 0; i < 4000; i++) {
-        auto b = bamboo_elements_alloc<int>(&tt, 64);
+        int len = (i & 1) ? 64 : 4096;
+        auto b = bamboo_elements_alloc<int>(&tt, len);
         b[0] = n;
-        b[63] = i;
+        b[len-1] = i;
         if ((i % 16) == 0) std::this_thread::yield();
-        assert(b[0] == n && b[63] == i);
-        bamboo_elements_free(b, 64);
+        assert(b[0] == n && b[len-1] == i);
+        bamboo_elements_free(b, len);
         ++runs;
       }
     });
@@ -362,12 +434,19 @@ int main(int argc, char** argv) {
   std::thread last([&] {
     JavaThread host{false};
     jni_ReleaseIntArrayElements(&host, &arr, late, 0);
+    assert(xs[63] == 42);
+    jni_ReleaseIntArrayElements(&host, &mid, late_mid, JNI_COMMIT);
+    jni_ReleaseIntArrayElements(&host, &mid, late_mid, JNI_ABORT);
     bamboo_elements_free(big, 2 * min_large);
   });
   last.join();
-  assert(xs[63] == 42);
+  assert(xs[4095] == 43);
   assert(!live && !reserved);
   for (auto& slot : small) assert(slot.state == closed);
+  for (auto& slot : medium) assert(slot.state == closed);
+  auto after_stop = bamboo_elements_alloc<int>(&t, 4096);
+  assert(after_stop && live == 1);
+  bamboo_elements_free(after_stop, 4096);
   raw = bamboo_elements_alloc<int>(&t, 64);
   assert(live == 1);
   bamboo_elements_free(raw, 64);
