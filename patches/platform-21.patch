@@ -2099,37 +2099,131 @@ diff --git a/src/hotspot/share/runtime/javaThread.hpp b/src/hotspot/share/runtim
 diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
 --- a/src/hotspot/share/prims/jni.cpp
 +++ b/src/hotspot/share/prims/jni.cpp
-@@ -765,9 +765,29 @@
+@@ -765,6 +765,38 @@
      push_int(b == 0 ? JNI_FALSE : JNI_TRUE);
    }
  
 +#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
-+  NOINLINE static fingerprint_t slow_argument_fingerprint(Method* method) {
-+    return Fingerprinter(methodHandle(Thread::current(), method)).fingerprint();
++  // CallStatic*MethodV can initialize the class after constructing the
++  // pusher. Resolve at invocation, never cache a Method* across that gap.
++  JNI_ArgumentPusher(jmethodID) : SignatureIterator(nullptr) {}
++
++  NOINLINE Method* prepare_slow(jmethodID id, Method* m) {
++    _signature = m->signature();
++    set_fingerprint(Fingerprinter(methodHandle(Thread::current(), m)).fingerprint());
++    // Preserve the original fresh lookup after the slow metadata path.
++    return Method::resolve_jmethod_id(id);
 +  }
 +
-+  static fingerprint_t argument_fingerprint(Method* method) {
-+    // ConstMethod maps incomplete fingerprints to zero. Preserve the
-+    // Fingerprinter path for misses and overflow signatures.
-+    const fingerprint_t fp = method->constMethod()->fingerprint();
-+    return fp_is_valid(fp) ? fp : slow_argument_fingerprint(method);
++ public:
++  Method* prepare_method(jmethodID id) {
++    Method* m = Method::resolve_jmethod_id(id);
++    const fingerprint_t fp = m->constMethod()->fingerprint();
++    if (!fp_is_valid(fp)) {
++      return prepare_slow(id, m);
++    }
++    // The iterator needs the signature symbol only in its stream fallback.
++    _fingerprint = fp;
++    _return_type = fp_return_type(fp);
++    return m;
 +  }
-+#endif
 +
-+#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
-+  NOINLINE
-+#endif
-   JNI_ArgumentPusher(Method* method)
-+#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
-+    : SignatureIterator(method->signature(), argument_fingerprint(method))
++  BasicType pushed_return_type() const {
++    // do_parameters_on also sets this for overflow signatures.
++    return _return_type;
++  }
 +#else
++  JNI_ArgumentPusher(jmethodID id) : JNI_ArgumentPusher(Method::resolve_jmethod_id(id)) {}
++
+   JNI_ArgumentPusher(Method* method)
      : SignatureIterator(method->signature(),
                          Fingerprinter(methodHandle(Thread::current(), method)).fingerprint())
-+#endif
-   {
-     _arguments = nullptr;
+@@ -773,6 +805,10 @@
    }
-@@ -3397,6 +3417,249 @@
+ 
+  public:
++  Method* prepare_method(jmethodID id) { return Method::resolve_jmethod_id(id); }
++  BasicType pushed_return_type() { return return_type(); }
++#endif
++
+   virtual void push_arguments_on(JavaCallArguments* arguments) = 0;
+ };
+ 
+@@ -785,6 +821,9 @@
+   }
+ 
+   friend class SignatureIterator;  // so do_parameters_on can call do_type
++#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
++  ALWAYSINLINE
++#endif
+   void do_type(BasicType type) {
+     switch (type) {
+     // these are coerced to int when using va_arg
+@@ -809,7 +848,7 @@
+ 
+  public:
+   JNI_ArgumentPusherVaArg(jmethodID method_id, va_list rap)
+-      : JNI_ArgumentPusher(Method::resolve_jmethod_id(method_id)) {
++      : JNI_ArgumentPusher(method_id) {
+     set_ap(rap);
+   }
+ 
+@@ -831,6 +870,9 @@
+   inline void set_ap(const jvalue *rap) { _ap = rap; }
+ 
+   friend class SignatureIterator;  // so do_parameters_on can call do_type
++#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
++  ALWAYSINLINE
++#endif
+   void do_type(BasicType type) {
+     switch (type) {
+     case T_CHAR:        push_int((_ap++)->c); break;
+@@ -849,7 +891,7 @@
+ 
+  public:
+   JNI_ArgumentPusherArray(jmethodID method_id, const jvalue *rap)
+-      : JNI_ArgumentPusher(Method::resolve_jmethod_id(method_id)) {
++      : JNI_ArgumentPusher(method_id) {
+     set_ap(rap);
+   }
+ 
+@@ -869,7 +911,7 @@
+ 
+ 
+ static void jni_invoke_static(JNIEnv *env, JavaValue* result, jobject receiver, JNICallType call_type, jmethodID method_id, JNI_ArgumentPusher *args, TRAPS) {
+-  methodHandle method(THREAD, Method::resolve_jmethod_id(method_id));
++  methodHandle method(THREAD, args->prepare_method(method_id));
+ 
+   // Create object to hold arguments for the JavaCall, and associate it with
+   // the jni parser
+@@ -882,7 +924,7 @@
+   // Fill out JavaCallArguments object
+   args->push_arguments_on(&java_args);
+   // Initialize result type
+-  result->set_type(args->return_type());
++  result->set_type(args->pushed_return_type());
+ 
+   // Invoke the method. Result is returned as oop.
+   JavaCalls::call(result, method, &java_args, CHECK);
+@@ -904,7 +946,7 @@
+   int number_of_parameters;
+   Method* selected_method;
+   {
+-    Method* m = Method::resolve_jmethod_id(method_id);
++    Method* m = args->prepare_method(method_id);
+     number_of_parameters = m->size_of_parameters();
+     InstanceKlass* holder = m->method_holder();
+     if (call_type != JNI_VIRTUAL) {
+@@ -944,7 +986,7 @@
+   // Fill out JavaCallArguments object
+   args->push_arguments_on(&java_args);
+   // Initialize result type
+-  result->set_type(args->return_type());
++  result->set_type(args->pushed_return_type());
+ 
+   // Invoke the method. Result is returned as oop.
+   JavaCalls::call(result, method, &java_args, CHECK);
+@@ -3397,6 +3439,249 @@
  };
  
  
@@ -2379,7 +2473,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  // For jvmti use to modify jni function table.
  // Java threads in native contiues to run until it is transitioned
  // to VM at safepoint. Before the transition or before it is blocked
-@@ -3413,6 +3676,11 @@
+@@ -3413,6 +3698,11 @@
  }
  
  void quicken_jni_functions() {
@@ -2391,7 +2485,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
    // Replace Get<Primitive>Field with fast versions
    if (UseFastJNIAccessors && !VerifyJNIFields && !CheckJNICalls) {
      address func;
-@@ -3874,6 +4142,31 @@
+@@ -3874,6 +4164,31 @@
  }
  
  
@@ -2423,7 +2517,7 @@ diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
  jint JNICALL jni_DetachCurrentThread(JavaVM *vm)  {
    HOTSPOT_JNI_DETACHCURRENTTHREAD_ENTRY(vm);
    if (vm_created == NOT_CREATED) {
-@@ -3904,6 +4197,13 @@
+@@ -3904,6 +4219,13 @@
      // Can't detach a thread that's running java, that can't work.
      return JNI_ERR;
    }
