@@ -87,9 +87,35 @@ def guest_profile(arch, replacements, ndk):
         file = replacements[Path(rel)]
         if symbol:
             required = {symbol}
+            if key == "libjava" and arch == "aarch64":
+                required.update({"BambooJDK_StartGuestV1", "BambooJDK_StopGuestV1",
+                                 "BambooJDK_ArmGuestExitV1"})
+                image = file.read_bytes()
+                if b"gw_jni_get_guest_stubs_v2\0" not in image:
+                    raise ValueError(f"{rel} missing Guest TLS negotiation")
+                if b"BambooGuestOwner\0" not in image:
+                    raise ValueError(f"{rel} missing Guest lifecycle owner")
+                if b"gw_host_runtime_detach_v1\0" not in image:
+                    raise ValueError(f"{rel} missing Guest detach negotiation")
+                profile["guest_runtime"] = 1
+                if b"gw_jni_get_guest_stubs_v3\0" not in image:
+                    raise ValueError(f"{rel} missing Guest inline negotiation")
+                profile["guest_tls"] = 1
+                profile["guest_owner"] = 1
             if key == "libjvm" and arch == "aarch64":
-                required.update({"JVM_BambooExchangeGuestStubsV1", "JVM_BambooGuestWrapperCountV1"})
+                required.update({"JVM_BambooExchangeGuestStubsV1", "JVM_BambooGuestWrapperCountV1",
+                                 "JVM_BambooSetGuestDetachV1", "JVM_BambooSetGuestExitV1",
+                                 "JVM_BambooStartLoaderV1", "JVM_BambooStopLoaderV1",
+                                 "JVM_BambooGuestLoaderStateV1", "JVM_BambooExchangeGuestLoaderV1",
+                                 "JVM_BambooLoadGuestV1", "JVM_BambooFindGuestV1",
+                                 "JVM_BambooUnloadGuestV1"})
+                required.add("JVM_BambooGuestInlineCountV1")
+                profile["guest_inline"] = 1
+                profile["guest_interpreter"] = 1
                 profile["guest_stubs"] = 1
+                profile["guest_detach"] = 1
+                profile["guest_exit"] = 1
+                profile["guest_hotspot_loader"] = 1
             missing = required - {s.split("@")[0] for s in symbols(nm, file)}
             if missing:
                 raise ValueError(f"{rel} missing exports {sorted(missing)}")
