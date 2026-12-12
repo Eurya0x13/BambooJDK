@@ -75,6 +75,28 @@ def symbols(nm, path):
             if line.split()[1] not in ("A", "a")}
 
 
+def guest_profile(arch, replacements, ndk):
+    """Describe the exact Java 21 images for an embedder's integration tests."""
+    nm = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+    profile = {"abi": "arm64-v8a" if arch == "aarch64" else arch,
+               "major": 21, "family": 6, "guest_loader": 1}
+    for key, rel, symbol in (
+            ("libjava", "lib/libjava.so", "BambooJDK_ExchangeGuestLoaderV1"),
+            ("libjvm", "lib/server/libjvm.so", "JVM_BambooNativeSignature"),
+            ("classes", "lib/modules", None)):
+        file = replacements[Path(rel)]
+        if symbol:
+            required = {symbol}
+            if key == "libjvm" and arch == "aarch64":
+                required.update({"JVM_BambooExchangeGuestStubsV1", "JVM_BambooGuestWrapperCountV1"})
+                profile["guest_stubs"] = 1
+            missing = required - {s.split("@")[0] for s in symbols(nm, file)}
+            if missing:
+                raise ValueError(f"{rel} missing exports {sorted(missing)}")
+        profile[key] = digest(file)
+    return profile
+
+
 def build(major, arch, work, source, runtime, ndk, java):
     source_dirs, include_dirs = layout(major)
     src = work / "src"
@@ -334,6 +356,8 @@ def main():
         replacements = native_members(v, arch, work / "base", jdk, work / "ft/lib/libfreetype.so", so, rel, work, strip, ndk)
         class_path, image = class_library(v, work, jdk, java)
         replacements[class_path] = image
+        if v == "21":
+            profile = guest_profile(arch, replacements, ndk)
         dns = build_dns_library(work, ndk, arch)
         additions = {rel.parent / dns.name: dns, Path("FREETYPE-LICENSE.txt"): work / "freetype/docs/FTL.TXT"}
         if v == "8":
@@ -347,6 +371,10 @@ def main():
         package(runtime, replacements, result, additions)
         print(digest(result), result.name, flush=True)
         os.replace(result, out / result.name)
+        if v == "21":
+            metadata = work / f"jre21-android-{archive_arch}.guest.json"
+            metadata.write_text(json.dumps(profile, indent=2) + "\n")
+            os.replace(metadata, out / metadata.name)
 
 
 if __name__ == "__main__":

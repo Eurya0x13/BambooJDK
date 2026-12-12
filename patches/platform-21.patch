@@ -1197,3 +1197,258 @@ index 57cc9fe..ce77448 100644
    __ resolve_jobject(shuffle_reg, rscratch1, rscratch2);
    __ mov(j_rarg0, shuffle_reg);
    __ block_comment("} receiver ");
+diff --git a/make/data/hotspot-symbols/symbols-unix b/make/data/hotspot-symbols/symbols-unix
+--- a/make/data/hotspot-symbols/symbols-unix
++++ b/make/data/hotspot-symbols/symbols-unix
+@@ -61,6 +61,9 @@
+ JVM_FindClassFromCaller
+ JVM_FindClassFromClass
+ JVM_FindLibraryEntry
++JVM_BambooNativeSignature
++JVM_BambooExchangeGuestStubsV1
++JVM_BambooGuestWrapperCountV1
+ JVM_FindLoadedClass
+ JVM_FindPrimitiveClass
+ JVM_FindSignal
+diff --git a/src/hotspot/share/include/jvm.h b/src/hotspot/share/include/jvm.h
+--- a/src/hotspot/share/include/jvm.h
++++ b/src/hotspot/share/include/jvm.h
+@@ -162,6 +162,9 @@ JVM_UnloadLibrary(void * handle);
+ JNIEXPORT void * JNICALL
+ JVM_FindLibraryEntry(void *handle, const char *name);
+ 
++JNIEXPORT jstring JNICALL
++JVM_BambooNativeSignature(JNIEnv *env, jstring entryName);
++
+ JNIEXPORT jboolean JNICALL
+ JVM_IsSupportedJNIVersion(jint version);
+ 
+diff --git a/src/hotspot/share/prims/nativeLookup.cpp b/src/hotspot/share/prims/nativeLookup.cpp
+--- a/src/hotspot/share/prims/nativeLookup.cpp
++++ b/src/hotspot/share/prims/nativeLookup.cpp
+@@ -28,6 +28,7 @@
+ #include "classfile/systemDictionary.hpp"
+ #include "classfile/vmClasses.hpp"
+ #include "classfile/vmSymbols.hpp"
++#include "jvm.h"
+ #include "logging/log.hpp"
+ #include "logging/logTag.hpp"
+ #include "memory/oopFactory.hpp"
+@@ -47,6 +48,7 @@
+ #include "runtime/handles.inline.hpp"
+ #include "runtime/interfaceSupport.inline.hpp"
+ #include "runtime/javaCalls.hpp"
++#include "runtime/jniHandles.inline.hpp"
+ #include "runtime/os.hpp"
+ #include "runtime/sharedRuntime.hpp"
+ #include "runtime/signature.hpp"
+@@ -248,6 +250,35 @@ static address lookup_special_native(const char* jni_name) {
+   return nullptr;
+ }
+ 
++// ClassLoader.findNative forwards the same String to each candidate library.
++// Keep the descriptor tied to that lookup, including nested resolutions. The
++// enclosing methodHandle and Handle stay rooted across Java calls and GC.
++class BambooNativeLookup : public StackObj {
++  static THREAD_LOCAL BambooNativeLookup* _current;
++  BambooNativeLookup* const _previous;
++  const Handle& _name;
++  const methodHandle& _method;
++
++ public:
++  BambooNativeLookup(const Handle& name, const methodHandle& method)
++    : _previous(_current), _name(name), _method(method) { _current = this; }
++  ~BambooNativeLookup() { _current = _previous; }
++
++  static Symbol* signature(oop name) {
++    if (_current == nullptr || _current->_name() != name) return nullptr;
++    return _current->_method->signature();
++  }
++};
++
++THREAD_LOCAL BambooNativeLookup* BambooNativeLookup::_current = nullptr;
++
++JVM_ENTRY(jstring, JVM_BambooNativeSignature(JNIEnv* env, jstring entryName))
++  Symbol* signature = BambooNativeLookup::signature(JNIHandles::resolve(entryName));
++  if (signature == nullptr) return nullptr;
++  Handle value = java_lang_String::create_from_symbol(signature, CHECK_NULL);
++  return (jstring)JNIHandles::make_local(THREAD, value());
++JVM_END
++
+ address NativeLookup::lookup_style(const methodHandle& method, char* pure_name, const char* long_name, int args_size, bool os_style, TRAPS) {
+   address entry;
+   const char* jni_name = compute_complete_jni_name(pure_name, long_name, args_size, os_style);
+@@ -274,6 +305,7 @@ address NativeLookup::lookup_style(const methodHandle& method, char* pure_name,
+   Handle name_arg = java_lang_String::create_from_str(jni_name, CHECK_NULL);
+ 
+   JavaValue result(T_LONG);
++  BambooNativeLookup lookup(name_arg, method);
+   JavaCalls::call_static(&result,
+                          klass,
+                          vmSymbols::findNative_name(),
+diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.base/share/native/libjava/NativeLibraries.c
+--- a/src/java.base/share/native/libjava/NativeLibraries.c
++++ b/src/java.base/share/native/libjava/NativeLibraries.c
+@@ -36,6 +36,33 @@
+ typedef jint (JNICALL *JNI_OnLoad_t)(JavaVM *, void *);
+ typedef void (JNICALL *JNI_OnUnload_t)(JavaVM *, void *);
+ 
++// Optional glibc-worker integration. The embedder owns this immutable
++// table and must quiesce native loading before installation and removal.
++typedef struct {
++    jint version;
++    jint size;
++    jint (*load)(JNIEnv *, jobject, jstring, jboolean);
++    jint (*owns)(jlong);
++    jlong (*find)(JNIEnv *, jlong, jstring, jstring);
++    void (*unload)(JNIEnv *, jlong);
++} BambooGuestLoader;
++
++static const BambooGuestLoader *guestLoader;
++
++// Install only into an empty slot and only remove the caller's own table.
++JNIEXPORT jint JNICALL
++BambooJDK_ExchangeGuestLoaderV1(const BambooGuestLoader *expected,
++                                const BambooGuestLoader *next)
++{
++    if ((expected == NULL) == (next == NULL)) return JNI_ERR;
++    if (next && (next->version != 1 || next->size != sizeof(*next) ||
++                 !next->load || !next->owns || !next->find || !next->unload))
++        return JNI_ERR;
++    return __atomic_compare_exchange_n(&guestLoader, &expected, next, 0,
++                                       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)
++        ? JNI_OK : JNI_ERR;
++}
++
+ static jfieldID handleID;
+ static jfieldID jniVersionID;
+ static void *procHandle;
+@@ -120,6 +147,13 @@ Java_jdk_internal_loader_NativeLibraries_load
+     jthrowable cause;
+     void * handle;
+     jboolean loaded = JNI_FALSE;
++    const BambooGuestLoader *guest = __atomic_load_n(&guestLoader, __ATOMIC_ACQUIRE);
++    if (!isBuiltin && guest) {
++        jint result = guest->load(env, lib, name, throwExceptionIfFail);
++        // Zero delegates to the normal platform loader. A rejected Guest
++        // load must not be retried as a Bionic library.
++        if (result != 0) return result == 1 ? JNI_TRUE : JNI_FALSE;
++    }
+ 
+     if (!initIDs(env))
+         return JNI_FALSE;
+@@ -195,6 +229,11 @@ Java_jdk_internal_loader_NativeLibraries_unload
+     JNI_OnUnload_t JNI_OnUnload;
+     const char *cname;
+ 
++    const BambooGuestLoader *guest = __atomic_load_n(&guestLoader, __ATOMIC_ACQUIRE);
++    if (!isBuiltin && guest && guest->owns(address)) {
++        guest->unload(env, address);
++        return;
++    }
+     if (!initIDs(env))
+         return;
+     cname = JNU_GetStringPlatformChars(env, name, 0);
+@@ -228,6 +267,12 @@ Java_jdk_internal_loader_NativeLibrary_findEntry0
+ {
+     const char *cname;
+     jlong res;
++    const BambooGuestLoader *guest = __atomic_load_n(&guestLoader, __ATOMIC_ACQUIRE);
++    if (guest && guest->owns(handle)) {
++        jstring signature = JVM_BambooNativeSignature(env, name);
++        if (signature == NULL) return jlong_zero;
++        return guest->find(env, handle, name, signature);
++    }
+ 
+     cname = (*env)->GetStringUTFChars(env, name, 0);
+     if (cname == 0)
+diff --git a/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp b/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp
+--- a/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp
+@@ -1312,6 +1312,58 @@
+                                                  receiver_reg, member_reg, /*for_compiler_entry:*/ true);
+ }
+ 
++#ifdef __ANDROID__
++// The bridge keeps the descriptor, slots and dispatch code alive for the VM
++// lifetime. Removing the descriptor only affects future wrapper generation.
++struct BambooGuestStubs {
++  jint version;
++  jint size;
++  void* stubs;
++  void* slots;
++  void* dispatch;
++};
++
++static_assert(sizeof(BambooGuestStubs) == 32 && sizeof(void*) == 8, "Guest stub ABI v1");
++static constexpr uintptr_t bamboo_stub_count = 2048;
++static constexpr uintptr_t bamboo_stub_stride = 16;
++static const BambooGuestStubs* bamboo_guest_stubs = nullptr;
++static jlong bamboo_guest_wrapper_count = 0;
++
++extern "C" JNIEXPORT jint JNICALL
++JVM_BambooExchangeGuestStubsV1(const BambooGuestStubs* expected, const BambooGuestStubs* next) {
++  if ((expected == nullptr) == (next == nullptr)) {
++    return JNI_ERR;
++  }
++  if (next != nullptr) {
++    if (next->version != 1 || next->size != sizeof(*next) ||
++        next->stubs == nullptr || !is_aligned(next->stubs, bamboo_stub_stride) ||
++        next->slots == nullptr || !is_aligned(next->slots, sizeof(void*)) ||
++        next->dispatch == nullptr || !is_aligned(next->dispatch, NativeInstruction::instruction_size) ||
++        (uintptr_t)next->stubs > UINTPTR_MAX - (bamboo_stub_count * bamboo_stub_stride - 1) ||
++        (uintptr_t)next->slots > UINTPTR_MAX - (bamboo_stub_count * sizeof(void*) - 1)) {
++      return JNI_ERR;
++    }
++  }
++  return __atomic_compare_exchange_n(&bamboo_guest_stubs, &expected, next, false,
++                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? JNI_OK : JNI_ERR;
++}
++
++extern "C" JNIEXPORT jlong JNICALL JVM_BambooGuestWrapperCountV1(void) {
++  return __atomic_load_n(&bamboo_guest_wrapper_count, __ATOMIC_RELAXED);
++}
++
++static address bamboo_guest_slot(const BambooGuestStubs* table, address target) {
++  if (table == nullptr) {
++    return nullptr;
++  }
++  uintptr_t offset = (uintptr_t)target - (uintptr_t)table->stubs;
++  if (offset >= bamboo_stub_count * bamboo_stub_stride || !is_aligned(offset, bamboo_stub_stride)) {
++    return nullptr;
++  }
++  return (address)table->slots + (offset / bamboo_stub_stride) * sizeof(void*);
++}
++#endif
++
+ // ---------------------------------------------------------------------------
+ // Generate a native wrapper for a given method.  The method takes arguments
+ // in the Java compiled code convention, marshals them to the native
+@@ -1832,6 +1884,15 @@
+   __ lea(rscratch2, Address(rthread, JavaThread::thread_state_offset()));
+   __ stlrw(rscratch1, rscratch2);
+ 
++#ifdef __ANDROID__
++  const BambooGuestStubs* guest = __atomic_load_n(&bamboo_guest_stubs, __ATOMIC_ACQUIRE);
++  address guest_slot = bamboo_guest_slot(guest, native_func);
++  if (guest_slot != nullptr) {
++    // rt_call uses rscratch1 (x8). Dispatch loads the current binding via x17.
++    __ mov(r17, guest_slot);
++    native_func = (address)guest->dispatch;
++  }
++#endif
+   __ rt_call(native_func);
+ 
+   __ bind(native_return);
+@@ -2158,6 +2219,11 @@
+                                             in_ByteSize(lock_slot_offset*VMRegImpl::stack_slot_size),
+                                             oop_maps);
+ 
++#ifdef __ANDROID__
++  if (nm != nullptr && guest_slot != nullptr) {
++    __atomic_fetch_add(&bamboo_guest_wrapper_count, (jlong)1, __ATOMIC_RELAXED);
++  }
++#endif
+   return nm;
+ }
+ 

@@ -28,6 +28,61 @@ The imported port derives from AngelAuraMC and PojavLauncher. The source snapsho
 
 On Java 8, 17 and 21, a compiled virtual call can cache a `CompiledICHolder*`. The upstream ARM64 move sequence encodes bits 0–47, which discards the top byte of a tagged holder pointer before reclamation. Java 25 uses the slot for a `CompiledICData*` installed during nmethod initialization. On Android the literal preserves all 64 bits in both cases, and C2 obtains the return-PC offset from the call emitter. [Upstream call-site encoding](https://github.com/openjdk/jdk21u/blob/060c4f7589e7f13febd402f4dac3320f4c032b08/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp#L992) · [Upstream reclamation](https://github.com/openjdk/jdk21u/blob/060c4f7589e7f13febd402f4dac3320f4c032b08/src/hotspot/share/code/icBuffer.cpp#L248) · [BambooJDK patch](patches/platform-21.patch)
 
+## Guest JNI on Java 21
+
+The Android Java 21 port supports glibc-worker through an optional loader
+table in libjava. Ordinary JVM startup and platform JNI libraries work
+without an installed table. The host still supplies the glibc-worker SDK,
+selects the verified runtime and enables `GW_HOST_VM_ADAPTER`. Install only
+while native loading is idle. Close Guest modules and stop native calls
+before removing the table.
+
+`BambooJDK_ExchangeGuestLoaderV1` accepts one owner. During JNI lookup,
+HotSpot supplies the method descriptor to the Guest resolver, including
+for overloaded methods sharing a short JNI symbol. HotSpot keeps the
+original ClassLoader search order. This hook runs at native binding time.
+
+On Android AArch64, the bridge can also register a fast stub table with
+libjvm before HotSpot generates JNI wrappers. The C ABI is
+
+```c
+typedef struct {
+    jint version;
+    jint size;
+    void *stubs;
+    void *slots;
+    void *dispatch;
+} BambooGuestStubs;
+
+jint JVM_BambooExchangeGuestStubsV1(const BambooGuestStubs *expected,
+                                   const BambooGuestStubs *next);
+jlong JVM_BambooGuestWrapperCountV1(void);
+```
+
+Set `version` to 1 and `size` to 32. Pass `(NULL, table)` to install into
+an empty registry or `(table, NULL)` to remove the same owner. The exchange
+returns `JNI_OK` on success and `JNI_ERR` for invalid input or an ownership
+mismatch. The immutable descriptor references 2,048 consecutive 16-byte
+stubs aligned to 16 bytes, 2,048 aligned 8-byte slots and a 4-byte-aligned
+dispatch entry.
+
+For an exact stub entry, a compiled JNI wrapper passes the address of the
+corresponding slot in x17 to dispatch. The bridge reads the current binding
+from that slot on each call. The interpreter and other native targets use
+their usual entry points. Removal affects future wrapper generation only.
+Keep the descriptor, code and slot storage resident for the VM lifetime
+and synchronize binding changes with active calls. The counter increments
+once per successfully generated guest wrapper, including regeneration,
+and stays unchanged during invocation.
+
+Java 21 builds produce a matching `.guest.json` next to the archive.
+It records the ABI, loader version, interface family and SHA-256 digests
+of libjava, libjvm and lib/modules. ARM64 includes `guest_stubs=1` after
+the build verifies both wrapper exports. Supply the reviewed manifest to
+glibc-worker's borrowed JNI test with `--bamboo-profile` and extract the
+matching archive for `--jre`. Verify the archive and manifest together
+before pinning them in a launcher.
+
 ## Build
 
 Use x86-64 Linux, Python 3.12+, bash, curl, git, GNU make and patch, autoconf, clang/clang++, a host C/C++ toolchain, zip, unzip and the X11, CUPS and fontconfig development headers. The workflow lists the Ubuntu packages. FreeType is built for the Android target. [Build workflow](.github/workflows/android.yml)
