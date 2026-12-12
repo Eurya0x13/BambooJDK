@@ -2937,3 +2937,57 @@ diff --git a/src/hotspot/share/prims/jvmtiEnv.cpp b/src/hotspot/share/prims/jvmt
    return JVMTI_ERROR_NONE;
  } /* end GetJNIFunctionTable */
  
+diff --git a/src/hotspot/share/runtime/javaCalls.cpp b/src/hotspot/share/runtime/javaCalls.cpp
+--- a/src/hotspot/share/runtime/javaCalls.cpp
++++ b/src/hotspot/share/runtime/javaCalls.cpp
+@@ -53,7 +53,11 @@
+ // -----------------------------------------------------
+ // Implementation of JavaCallWrapper
+ 
+-JavaCallWrapper::JavaCallWrapper(const methodHandle& callee_method, Handle receiver, JavaValue* result, TRAPS) {
++JavaCallWrapper::JavaCallWrapper(const methodHandle& callee_method, Handle receiver, JavaValue* result, TRAPS)
++#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
++  : _anchor(JavaFrameAnchor::UnpublishedSnapshot{})
++#endif
++{
+   JavaThread* thread = THREAD;
+ 
+   guarantee(thread->is_Java_thread(), "crucial check - the VM thread cannot and must not escape to Java code");
+@@ -89,7 +93,13 @@
+   // the valid transition is to clear _last_Java_sp and then reset the rest of
+   // the (platform specific) state.
+ 
++#if defined(__ANDROID__) && defined(AARCH64) && defined(PRODUCT)
++  // No previous frame can refer to this new private snapshot. The live
++  // JavaThread anchor still needs the normal clear and restore protocol.
++  _anchor.initialize_snapshot(_thread->frame_anchor());
++#else
+   _anchor.copy(_thread->frame_anchor());
++#endif
+   _thread->frame_anchor()->clear();
+ 
+   debug_only(_thread->inc_java_call_counter());
+diff --git a/src/hotspot/cpu/aarch64/javaFrameAnchor_aarch64.hpp b/src/hotspot/cpu/aarch64/javaFrameAnchor_aarch64.hpp
+--- a/src/hotspot/cpu/aarch64/javaFrameAnchor_aarch64.hpp
++++ b/src/hotspot/cpu/aarch64/javaFrameAnchor_aarch64.hpp
+@@ -30,6 +30,20 @@
+ 
+   // FP value associated with _last_Java_sp:
+   intptr_t* volatile        _last_Java_fp;           // pointer is volatile not what it points to
++
++#if defined(__ANDROID__) && defined(PRODUCT)
++  // Only for a new JavaCallWrapper on the current stack. The call stub
++  // cannot publish the link until the wrapper constructor has returned.
++  // Keep SP null until the snapshot has been filled after the VM transition.
++  struct UnpublishedSnapshot {};
++  explicit JavaFrameAnchor(UnpublishedSnapshot) : _last_Java_sp(nullptr) {}
++
++  void initialize_snapshot(const JavaFrameAnchor* src) {
++    _last_Java_fp = src->_last_Java_fp;
++    _last_Java_pc = src->_last_Java_pc;
++    __atomic_store_n(&_last_Java_sp, src->_last_Java_sp, __ATOMIC_RELEASE);
++  }
++#endif
+ 
+ public:
+   // Each arch must define reset, save, restore
