@@ -32,37 +32,3 @@
          NET_ThrowByNameWithLastError
              (env, JNU_JAVANETPKG "SocketException", "ioctl(SIOCGIFHWADDR) failed");
          close(sock);
---- a/net_util_md.c
-+++ b/net_util_md.c
-@@ -36,7 +36,7 @@
- #include <sys/time.h>
- 
- #ifndef _ALLBSD_SOURCE
--#include <values.h>
-+#include <limits.h>
- #else
- #include <limits.h>
- #include <sys/param.h>
-@@ -328,6 +328,7 @@
-         return JNI_FALSE;
-     }
- 
-+#ifndef __ANDROID__  /* Android apps may inherit an AF_UNIX socket as stdin. */
-     /*
-      * If fd 0 is a socket it means we've been launched from inetd or
-      * xinetd. If it's a socket then check the family - if it's an
-@@ -340,12 +341,13 @@
-             return JNI_FALSE;
-         }
-     }
-+#endif
- 
-     /**
-      * Linux - check if any interface has an IPv6 address.
-      * Don't need to parse the line - we just need an indication.
-      */
--#ifdef __linux__
-+#if defined(__linux__) && !defined(__ANDROID__)
-     {
-         FILE *fP = fopen("/proc/net/if_inet6", "r");
-         char buf[255];

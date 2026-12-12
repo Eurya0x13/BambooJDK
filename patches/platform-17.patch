@@ -112,7 +112,7 @@ diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp b/src/hotspot/cp
  
  public:
 diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
-index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb82cfeaaeb 100644
+index 3d24234..bc0e3f3 100644
 --- a/src/hotspot/os/linux/os_linux.cpp
 +++ b/src/hotspot/os/linux/os_linux.cpp
 @@ -135,7 +135,7 @@
@@ -189,11 +189,14 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
  
  // check if addr is inside libjvm.so
  bool os::address_is_in_vm(address addr) {
-@@ -1572,6 +1586,30 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+@@ -1572,6 +1586,45 @@ bool os::dll_address_to_library_name(address addr, char* buf,
    return false;
  }
  
 +static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen) {
++  if (buflen <= 0) {
++    return false;
++  }
 +  FILE *fp = fopen("/proc/self/maps", "r");
 +  assert(fp, "Failed to open /proc/self/maps");
 +  if (!fp) {
@@ -201,14 +204,26 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
 +  }
 +
 +  char maps_buffer[2048];
-+  while (fgets(maps_buffer, 2048, fp) != NULL) {
++  while (fgets(maps_buffer, sizeof(maps_buffer), fp) != NULL) {
++    if (strchr(maps_buffer, '\n') == NULL && !feof(fp)) {
++      int ch;
++      while ((ch = fgetc(fp)) != '\n' && ch != EOF) { }
++      continue;
++    }
 +    if (strstr(maps_buffer, so_name) == NULL) {
 +      continue;
 +    }
 +
 +    char *so_path = strchr(maps_buffer, '/');
-+    so_path[strlen(so_path) - 1] = '\0'; // Cut trailing \n
-+    jio_snprintf(buf, buflen, "%s", so_path);
++    if (so_path == NULL) {
++      continue;
++    }
++    size_t len = strcspn(so_path, "\r\n");
++    if (len == 0 || len >= (size_t)buflen) {
++      continue;
++    }
++    memcpy(buf, so_path, len);
++    buf[len] = '\0';
 +    fclose(fp);
 +    return true;
 +  }
@@ -220,7 +235,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
  // Loads .dll/.so and
  // in case of error it checks if .dll/.so was built for the
  // same architecture as Hotspot is running on
-@@ -1906,6 +1944,7 @@ void * os::Linux::dll_load_in_vmthread(const char *filename, char *ebuf,
+@@ -1906,6 +1959,7 @@ void * os::Linux::dll_load_in_vmthread(const char *filename, char *ebuf,
  }
  
  const char* os::Linux::dll_path(void* lib) {
@@ -228,7 +243,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
    struct link_map *lmap;
    const char* l_path = NULL;
    assert(lib != NULL, "dll_path parameter must not be NULL");
-@@ -1915,6 +1954,9 @@ const char* os::Linux::dll_path(void* lib) {
+@@ -1915,6 +1969,9 @@ const char* os::Linux::dll_path(void* lib) {
      l_path = lmap->l_name;
    }
    return l_path;
@@ -238,7 +253,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
  }
  
  static bool _print_ascii_file(const char* filename, outputStream* st, const char* hdr = NULL) {
-@@ -2643,6 +2685,19 @@ void os::jvm_path(char *buf, jint buflen) {
+@@ -2643,6 +2700,21 @@ void os::jvm_path(char *buf, jint buflen) {
                                           CAST_FROM_FN_PTR(address, os::jvm_path),
                                           dli_fname, sizeof(dli_fname), NULL);
    assert(ret, "cannot locate libjvm");
@@ -250,15 +265,17 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
 +  if (strchr(dli_fname, '/') == NULL) {
 +    bool ok = read_so_path_from_maps(dli_fname, buf, buflen);
 +    assert(ok, "unable to turn relative libjvm.so path into absolute");
-+    return;
++    if (!ok) {
++      return;
++    }
++  } else {
++    snprintf(buf, buflen, "%s", dli_fname);
 +  }
-+
-+  snprintf(buf, buflen, /* "%s/lib/%s/server/%s", java_home_var, cpu_arch, */ "%s", dli_fname);
 +#else // !__ANDROID__
    char *rp = NULL;
    if (ret && dli_fname[0] != '\0') {
      rp = os::Posix::realpath(dli_fname, buf, buflen);
-@@ -2708,6 +2763,7 @@ void os::jvm_path(char *buf, jint buflen) {
+@@ -2708,6 +2780,7 @@ void os::jvm_path(char *buf, jint buflen) {
        }
      }
    }
@@ -266,7 +283,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
  
    strncpy(saved_jvm_path, buf, MAXPATHLEN);
    saved_jvm_path[MAXPATHLEN - 1] = '\0';
-@@ -3044,7 +3100,8 @@ void os::Linux::sched_getcpu_init() {
+@@ -3044,7 +3117,8 @@ void os::Linux::sched_getcpu_init() {
    }
  
    if (sched_getcpu() == -1) {
@@ -276,7 +293,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
    }
  }
  
-@@ -3685,6 +3742,7 @@ bool os::Linux::hugetlbfs_sanity_check(bool warn, size_t page_size) {
+@@ -3685,6 +3759,7 @@ bool os::Linux::hugetlbfs_sanity_check(bool warn, size_t page_size) {
  }
  
  bool os::Linux::shm_hugetlbfs_sanity_check(bool warn, size_t page_size) {
@@ -284,7 +301,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
    // Try to create a large shared memory segment.
    int shmid = shmget(IPC_PRIVATE, page_size, SHM_HUGETLB|IPC_CREAT|SHM_R|SHM_W);
    if (shmid == -1) {
-@@ -3706,6 +3764,10 @@ bool os::Linux::shm_hugetlbfs_sanity_check(bool warn, size_t page_size) {
+@@ -3706,6 +3781,10 @@ bool os::Linux::shm_hugetlbfs_sanity_check(bool warn, size_t page_size) {
    // Managed to create a segment, now delete it.
    shmctl(shmid, IPC_RMID, NULL);
    return true;
@@ -295,7 +312,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
  }
  
  // From the coredump_filter documentation:
-@@ -3941,6 +4003,8 @@ void os::large_page_init() {
+@@ -3941,6 +4020,8 @@ void os::large_page_init() {
    #define SHM_HUGETLB 04000
  #endif
  
@@ -304,7 +321,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
  #define shm_warning_format(format, ...)              \
    do {                                               \
      if (UseLargePages &&                             \
-@@ -4033,8 +4097,11 @@ static char* shmat_large_pages(int shmid, size_t bytes, size_t alignment, char*
+@@ -4033,8 +4114,11 @@ static char* shmat_large_pages(int shmid, size_t bytes, size_t alignment, char*
    }
  }
  
@@ -316,7 +333,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
    // "exec" is passed in but not used.  Creating the shared image for
    // the code cache doesn't have an SHM_X executable permission to check.
    assert(UseLargePages && UseSHM, "only for SHM large pages");
-@@ -4079,6 +4146,10 @@ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment,
+@@ -4079,6 +4163,10 @@ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment,
    shmctl(shmid, IPC_RMID, NULL);
  
    return addr;
@@ -327,7 +344,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
  }
  
  static void warn_on_commit_special_failure(char* req_addr, size_t bytes,
-@@ -4214,8 +4285,13 @@ char* os::pd_reserve_memory_special(size_t bytes, size_t alignment, size_t page_
+@@ -4214,8 +4302,13 @@ char* os::pd_reserve_memory_special(size_t bytes, size_t alignment, size_t page_
  }
  
  bool os::Linux::release_memory_special_shm(char* base, size_t bytes) {
@@ -341,7 +358,7 @@ index 3d242348168a23eaa1e61c79466fbd0df3059d50..c2480e36bf08077a9f636469798f9fb8
  }
  
  bool os::Linux::release_memory_special_huge_tlbfs(char* base, size_t bytes) {
-@@ -5249,7 +5325,46 @@ bool os::is_thread_cpu_time_supported() {
+@@ -5249,7 +5342,46 @@ bool os::is_thread_cpu_time_supported() {
  // Linux doesn't yet have a (official) notion of processor sets,
  // so just return the system wide load average.
  int os::loadavg(double loadavg[], int nelem) {
@@ -1238,3 +1255,27 @@ diff --git a/make/modules/jdk.incubator.foreign/Lib.gmk b/make/modules/jdk.incub
    ))
  
  else ifeq ($(call isTargetOs, windows), false)
+diff --git a/src/hotspot/cpu/aarch64/assembler_aarch64.cpp b/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
+index 70a750f..26ce1c5 100644
+--- a/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
+@@ -25,6 +25,9 @@
+ #include "precompiled.hpp"
+ #include "asm/assembler.hpp"
+ #include "asm/assembler.inline.hpp"
++#ifdef __ANDROID__
++#include "android_aarch64.hpp"
++#endif
+ #include "asm/macroAssembler.hpp"
+ #include "compiler/disassembler.hpp"
+ #include "immediate_aarch64.hpp"
+@@ -117,6 +120,9 @@ void Address::lea(MacroAssembler *as, Register r) const {
+     break;
+   }
+   case literal: {
++#ifdef __ANDROID__
++    if (android_aarch64::load_tagged_external(*as, r, *this)) break;
++#endif
+     if (rtype == relocInfo::none)
+       __ mov(r, target());
+     else

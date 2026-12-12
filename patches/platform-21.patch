@@ -85,7 +85,7 @@ diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp b/src/hotspot/cp
  
  public:
 diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
-index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390fe7c14cf5 100644
+index f9142f3..8849501 100644
 --- a/src/hotspot/os/linux/os_linux.cpp
 +++ b/src/hotspot/os/linux/os_linux.cpp
 @@ -140,7 +140,7 @@
@@ -162,11 +162,14 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
  
  // check if addr is inside libjvm.so
  bool os::address_is_in_vm(address addr) {
-@@ -1511,6 +1525,30 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+@@ -1511,6 +1525,45 @@ bool os::dll_address_to_library_name(address addr, char* buf,
    return false;
  }
  
 +static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen) {
++  if (buflen <= 0) {
++    return false;
++  }
 +  FILE *fp = fopen("/proc/self/maps", "r");
 +  assert(fp, "Failed to open /proc/self/maps");
 +  if (!fp) {
@@ -174,14 +177,26 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
 +  }
 +
 +  char maps_buffer[2048];
-+  while (fgets(maps_buffer, 2048, fp) != NULL) {
++  while (fgets(maps_buffer, sizeof(maps_buffer), fp) != NULL) {
++    if (strchr(maps_buffer, '\n') == NULL && !feof(fp)) {
++      int ch;
++      while ((ch = fgetc(fp)) != '\n' && ch != EOF) { }
++      continue;
++    }
 +    if (strstr(maps_buffer, so_name) == NULL) {
 +      continue;
 +    }
 +
 +    char *so_path = strchr(maps_buffer, '/');
-+    so_path[strlen(so_path) - 1] = '\0'; // Cut trailing \n
-+    jio_snprintf(buf, buflen, "%s", so_path);
++    if (so_path == NULL) {
++      continue;
++    }
++    size_t len = strcspn(so_path, "\r\n");
++    if (len == 0 || len >= (size_t)buflen) {
++      continue;
++    }
++    memcpy(buf, so_path, len);
++    buf[len] = '\0';
 +    fclose(fp);
 +    return true;
 +  }
@@ -193,7 +208,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
  // Remember the stack's state. The Linux dynamic linker will change
  // the stack to 'executable' at most once, so we must safepoint only once.
  bool os::Linux::_stack_is_executable = false;
-@@ -1844,6 +1882,7 @@ void * os::Linux::dll_load_in_vmthread(const char *filename, char *ebuf,
+@@ -1844,6 +1897,7 @@ void * os::Linux::dll_load_in_vmthread(const char *filename, char *ebuf,
  }
  
  const char* os::Linux::dll_path(void* lib) {
@@ -201,7 +216,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
    struct link_map *lmap;
    const char* l_path = nullptr;
    assert(lib != nullptr, "dll_path parameter must not be null");
-@@ -1853,6 +1892,9 @@ const char* os::Linux::dll_path(void* lib) {
+@@ -1853,6 +1907,9 @@ const char* os::Linux::dll_path(void* lib) {
      l_path = lmap->l_name;
    }
    return l_path;
@@ -211,7 +226,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
  }
  
  static unsigned count_newlines(const char* s) {
-@@ -2608,6 +2650,20 @@ void os::jvm_path(char *buf, jint buflen) {
+@@ -2608,6 +2665,22 @@ void os::jvm_path(char *buf, jint buflen) {
                                           CAST_FROM_FN_PTR(address, os::jvm_path),
                                           dli_fname, sizeof(dli_fname), nullptr);
    assert(ret, "cannot locate libjvm");
@@ -224,15 +239,17 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
 +  if (strchr(dli_fname, '/') == NULL) {
 +    bool ok = read_so_path_from_maps(dli_fname, buf, buflen);
 +    assert(ok, "unable to turn relative libjvm.so path into absolute");
-+    return;
++    if (!ok) {
++      return;
++    }
++  } else {
++    snprintf(buf, buflen, "%s", dli_fname);
 +  }
-+
-+  snprintf(buf, buflen, /* "%s/lib/%s/server/%s", java_home_var, cpu_arch, */ "%s", dli_fname);
 +#else // !__ANDROID__
    char *rp = nullptr;
    if (ret && dli_fname[0] != '\0') {
      rp = os::Posix::realpath(dli_fname, buf, buflen);
-@@ -2673,6 +2729,7 @@ void os::jvm_path(char *buf, jint buflen) {
+@@ -2673,6 +2746,7 @@ void os::jvm_path(char *buf, jint buflen) {
        }
      }
    }
@@ -240,7 +257,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
  
    strncpy(saved_jvm_path, buf, MAXPATHLEN);
    saved_jvm_path[MAXPATHLEN - 1] = '\0';
-@@ -2988,7 +3045,8 @@ void os::Linux::sched_getcpu_init() {
+@@ -2988,7 +3062,8 @@ void os::Linux::sched_getcpu_init() {
    }
  
    if (sched_getcpu() == -1) {
@@ -250,7 +267,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
    }
  }
  
-@@ -3629,6 +3687,7 @@ bool os::Linux::hugetlbfs_sanity_check(bool warn, size_t page_size) {
+@@ -3629,6 +3704,7 @@ bool os::Linux::hugetlbfs_sanity_check(bool warn, size_t page_size) {
  }
  
  bool os::Linux::shm_hugetlbfs_sanity_check(bool warn, size_t page_size) {
@@ -258,7 +275,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
    // Try to create a large shared memory segment.
    int shmid = shmget(IPC_PRIVATE, page_size, SHM_HUGETLB|IPC_CREAT|SHM_R|SHM_W);
    if (shmid == -1) {
-@@ -3650,6 +3709,10 @@ bool os::Linux::shm_hugetlbfs_sanity_check(bool warn, size_t page_size) {
+@@ -3650,6 +3726,10 @@ bool os::Linux::shm_hugetlbfs_sanity_check(bool warn, size_t page_size) {
    // Managed to create a segment, now delete it.
    shmctl(shmid, IPC_RMID, nullptr);
    return true;
@@ -269,7 +286,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
  }
  
  // From the coredump_filter documentation:
-@@ -3883,6 +3946,8 @@ void os::large_page_init() {
+@@ -3883,6 +3963,8 @@ void os::large_page_init() {
    #define SHM_HUGETLB 04000
  #endif
  
@@ -278,7 +295,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
  #define shm_warning_format(format, ...)              \
    do {                                               \
      if (UseLargePages &&                             \
-@@ -3975,8 +4040,11 @@ static char* shmat_large_pages(int shmid, size_t bytes, size_t alignment, char*
+@@ -3975,8 +4057,11 @@ static char* shmat_large_pages(int shmid, size_t bytes, size_t alignment, char*
    }
  }
  
@@ -290,7 +307,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
    // "exec" is passed in but not used.  Creating the shared image for
    // the code cache doesn't have an SHM_X executable permission to check.
    assert(UseLargePages && UseSHM, "only for SHM large pages");
-@@ -4021,6 +4089,10 @@ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment,
+@@ -4021,6 +4106,10 @@ char* os::Linux::reserve_memory_special_shm(size_t bytes, size_t alignment,
    shmctl(shmid, IPC_RMID, nullptr);
  
    return addr;
@@ -301,7 +318,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
  }
  
  static void log_on_commit_special_failure(char* req_addr, size_t bytes,
-@@ -4147,8 +4219,13 @@ char* os::pd_reserve_memory_special(size_t bytes, size_t alignment, size_t page_
+@@ -4147,8 +4236,13 @@ char* os::pd_reserve_memory_special(size_t bytes, size_t alignment, size_t page_
  }
  
  bool os::Linux::release_memory_special_shm(char* base, size_t bytes) {
@@ -315,7 +332,7 @@ index f9142f3d1c7be49239f81e344dd3ed7eb7f70d1b..adaa34e384ee8bb6601fb364fb74390f
  }
  
  bool os::Linux::release_memory_special_huge_tlbfs(char* base, size_t bytes) {
-@@ -5232,7 +5309,46 @@ bool os::is_thread_cpu_time_supported() {
+@@ -5232,7 +5326,46 @@ bool os::is_thread_cpu_time_supported() {
  // Linux doesn't yet have a (official) notion of processor sets,
  // so just return the system wide load average.
  int os::loadavg(double loadavg[], int nelem) {
@@ -1127,3 +1144,56 @@ diff --git a/make/modules/java.base/Lib.gmk b/make/modules/java.base/Lib.gmk
      LIBS_linux := -lc -lm -ldl, \
  ))
  
+diff --git a/src/java.base/unix/native/libnet/net_util_md.c b/src/java.base/unix/native/libnet/net_util_md.c
+--- a/src/java.base/unix/native/libnet/net_util_md.c
++++ b/src/java.base/unix/native/libnet/net_util_md.c
+@@ -129,7 +129,7 @@
+      * Linux - check if any interface has an IPv6 address.
+      * Don't need to parse the line - we just need an indication.
+      */
+-#ifdef __linux__
++#if defined(__linux__) && !defined(__ANDROID__)
+     {
+         FILE *fP = fopen("/proc/net/if_inet6", "r");
+         char buf[255];
+ 
+diff --git a/src/hotspot/cpu/aarch64/assembler_aarch64.cpp b/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
+index afeb19e..88550dc 100644
+--- a/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
+@@ -25,6 +25,9 @@
+ #include "precompiled.hpp"
+ #include "asm/assembler.hpp"
+ #include "asm/assembler.inline.hpp"
++#ifdef __ANDROID__
++#include "android_aarch64.hpp"
++#endif
+ #include "asm/macroAssembler.hpp"
+ #include "compiler/disassembler.hpp"
+ #include "immediate_aarch64.hpp"
+@@ -142,6 +145,9 @@ void Address::lea(MacroAssembler *as, Register r) const {
+     break;
+   }
+   case literal: {
++#ifdef __ANDROID__
++    if (android_aarch64::load_tagged_external(*as, r, *this)) break;
++#endif
+     as->code_section()->relocate(as->inst_mark(), rspec());
+     if (rspec().type() == relocInfo::none)
+       __ mov(r, target());
+diff --git a/src/hotspot/cpu/aarch64/upcallLinker_aarch64.cpp b/src/hotspot/cpu/aarch64/upcallLinker_aarch64.cpp
+index 57cc9fe..ce77448 100644
+--- a/src/hotspot/cpu/aarch64/upcallLinker_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/upcallLinker_aarch64.cpp
+@@ -233,7 +233,11 @@ address UpcallLinker::make_upcall_stub(jobject receiver, Method* entry,
+   __ block_comment("} argument shuffle");
+ 
+   __ block_comment("{ receiver ");
++#ifdef __ANDROID__
++  __ mov(shuffle_reg, (address)receiver);
++#else
+   __ movptr(shuffle_reg, (intptr_t)receiver);
++#endif
+   __ resolve_jobject(shuffle_reg, rscratch1, rscratch2);
+   __ mov(j_rarg0, shuffle_reg);
+   __ block_comment("} receiver ");

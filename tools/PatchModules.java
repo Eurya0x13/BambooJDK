@@ -47,6 +47,9 @@ public class PatchModules {
             long offset = 0;
             for (var entry : resources.entrySet()) {
                 Path file = overrides.get(entry.getKey());
+                if (file == null && entry.getValue().getCompressedSize() != 0) {
+                    throw new UnsupportedOperationException("Compressed jimage entry is not supported: " + entry.getKey());
+                }
                 long size = file == null ? entry.getValue().getUncompressedSize() : Files.size(file);
                 writer.addLocation(entry.getKey(), offset, 0, size);
                 offset += size;

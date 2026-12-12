@@ -129,6 +129,243 @@ diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.hpp b/src/hotspot/cp
    address ic_call(address entry, jint method_index = 0);
    static int ic_check_size();
    int ic_check(int end_alignment);
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index 4469e7d..fe19a5f 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -137,10 +137,10 @@
+ 
+ #define MAX_PATH    (2 * K)
+ 
+-#ifdef MUSL_LIBC
++#if defined(MUSL_LIBC) || defined(__ANDROID__)
+ // dlvsym is not a part of POSIX
+ // and musl libc doesn't implement it.
+-static void *dlvsym(void *handle,
++void *dlvsym(void *handle,
+                     const char *symbol,
+                     const char *version) {
+    // load the latest version of symbol
+@@ -213,6 +213,8 @@ static malloc_info_func_t g_malloc_info = nullptr;
+ // avoid this
+ static bool suppress_primordial_thread_resolution = false;
+ 
++static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen);
++
+ // utility functions
+ 
+ julong os::Linux::available_memory_in_container() {
+@@ -688,6 +690,7 @@ void os::init_system_properties_values() {
+ // detecting pthread library
+ 
+ void os::Linux::libpthread_init() {
++#ifndef __ANDROID__
+   // Save glibc and pthread version strings.
+ #if !defined(_CS_GNU_LIBC_VERSION) || \
+     !defined(_CS_GNU_LIBPTHREAD_VERSION)
+@@ -712,6 +715,9 @@ void os::Linux::libpthread_init() {
+   confstr(_CS_GNU_LIBPTHREAD_VERSION, str, n);
+   os::Linux::set_libpthread_version(str);
+ #endif
++#else
++  os::Linux::set_libpthread_version("NPTL");
++#endif
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////
+@@ -1537,7 +1543,13 @@ int os::current_process_id() {
+ 
+ // This must be hard coded because it's the system's temporary
+ // directory not the java application's temp directory, ala java.io.tmpdir.
+-const char* os::get_temp_directory() { return "/tmp"; }
++const char* os::get_temp_directory() {
++#ifndef __ANDROID__
++  return "/tmp";
++#else
++  return "/data/tmp";
++#endif
++}
+ 
+ // check if addr is inside libjvm.so
+ bool os::address_is_in_vm(address addr) {
+@@ -1612,6 +1624,45 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+   return false;
+ }
+ 
++static bool read_so_path_from_maps(const char* so_name, char* buf, int buflen) {
++  if (buflen <= 0) {
++    return false;
++  }
++  FILE *fp = fopen("/proc/self/maps", "r");
++  assert(fp, "Failed to open /proc/self/maps");
++  if (!fp) {
++    return false;
++  }
++
++  char maps_buffer[2048];
++  while (fgets(maps_buffer, sizeof(maps_buffer), fp) != NULL) {
++    if (strchr(maps_buffer, '\n') == NULL && !feof(fp)) {
++      int ch;
++      while ((ch = fgetc(fp)) != '\n' && ch != EOF) { }
++      continue;
++    }
++    if (strstr(maps_buffer, so_name) == NULL) {
++      continue;
++    }
++
++    char *so_path = strchr(maps_buffer, '/');
++    if (so_path == NULL) {
++      continue;
++    }
++    size_t len = strcspn(so_path, "\r\n");
++    if (len == 0 || len >= (size_t)buflen) {
++      continue;
++    }
++    memcpy(buf, so_path, len);
++    buf[len] = '\0';
++    fclose(fp);
++    return true;
++  }
++
++  fclose(fp);
++  return false;
++}
++
+ // Remember the stack's state. The Linux dynamic linker will change
+ // the stack to 'executable' at most once, so we must safepoint only once.
+ bool os::Linux::_stack_is_executable = false;
+@@ -2006,6 +2057,7 @@ void * os::Linux::dll_load_in_vmthread(const char *filename, char *ebuf,
+ }
+ 
+ const char* os::Linux::dll_path(void* lib) {
++#ifdef RTLD_DI_LINKMAP
+   struct link_map *lmap;
+   const char* l_path = nullptr;
+   assert(lib != nullptr, "dll_path parameter must not be null");
+@@ -2015,6 +2067,9 @@ const char* os::Linux::dll_path(void* lib) {
+     l_path = lmap->l_name;
+   }
+   return l_path;
++#else
++  return NULL;
++#endif
+ }
+ 
+ static unsigned count_newlines(const char* s) {
+@@ -2913,6 +2968,22 @@ void os::jvm_path(char *buf, jint buflen) {
+                                          CAST_FROM_FN_PTR(address, os::jvm_path),
+                                          dli_fname, sizeof(dli_fname), nullptr);
+   assert(ret, "cannot locate libjvm");
++
++#ifdef __ANDROID__
++  if (dli_fname[0] == '\0') {
++    return;
++  }
++
++  if (strchr(dli_fname, '/') == NULL) {
++    bool ok = read_so_path_from_maps(dli_fname, buf, buflen);
++    assert(ok, "unable to turn relative libjvm.so path into absolute");
++    if (!ok) {
++      return;
++    }
++  } else {
++    snprintf(buf, buflen, "%s", dli_fname);
++  }
++#else // !__ANDROID__
+   char *rp = nullptr;
+   if (ret && dli_fname[0] != '\0') {
+     rp = os::realpath(dli_fname, buf, buflen);
+@@ -2957,6 +3028,7 @@ void os::jvm_path(char *buf, jint buflen) {
+       }
+     }
+   }
++#endif
+ 
+   strncpy(saved_jvm_path, buf, MAXPATHLEN);
+   saved_jvm_path[MAXPATHLEN - 1] = '\0';
+@@ -3318,7 +3390,8 @@ void os::Linux::sched_getcpu_init() {
+   }
+ 
+   if (sched_getcpu() == -1) {
+-    vm_exit_during_initialization("getcpu(2) system call not supported by kernel");
++    // vm_exit_during_initialization
++    warning("getcpu(2) system call not supported by kernel");
+   }
+ }
+ 
+@@ -3349,14 +3422,8 @@ static bool numa_syscall_check() {
+   // Especially in dockers, get_mempolicy is not allowed with the default configuration. So it's necessary
+   // to check whether the syscalls are available. Currently, only get_mempolicy is checked since checking
+   // others like mbind would cause unexpected side effects.
+-#ifdef SYS_get_mempolicy
+-  int dummy = 0;
+-  if (syscall(SYS_get_mempolicy, &dummy, nullptr, 0, (void*)&dummy, 3) == -1) {
+-    return false;
+-  }
+-#endif
+ 
+-  return true;
++  return false;
+ }
+ 
+ bool os::Linux::libnuma_init() {
+@@ -4565,7 +4632,7 @@ void os::init(void) {
+   check_pax();
+ 
+   // Check the availability of MADV_POPULATE_WRITE.
+-  FLAG_SET_DEFAULT(UseMadvPopulateWrite, (::madvise(nullptr, 0, MADV_POPULATE_WRITE) == 0));
++  FLAG_SET_DEFAULT(UseMadvPopulateWrite, (::madvise(align_down(&dummy, page_size), 0, MADV_POPULATE_WRITE) == 0));
+ 
+   os::Posix::init();
+ }
+@@ -5277,7 +5344,46 @@ bool os::is_thread_cpu_time_supported() {
+ // Linux doesn't yet have a (official) notion of processor sets,
+ // so just return the system wide load average.
+ int os::loadavg(double loadavg[], int nelem) {
+-  return ::getloadavg(loadavg, nelem);
++#ifndef __ANDROID__
++   return ::getloadavg(loadavg, nelem);
++#else
++/*
++ * Copyright (C) 2018 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++  if (nelem < 0) return -1;
++  if (nelem > 3) nelem = 3;
++  struct sysinfo si;
++  if (sysinfo(&si) == -1) return -1;
++  for (int i = 0; i < nelem; ++i) {
++    loadavg[i] = static_cast<double>(si.loads[i]) / static_cast<double>(1 << SI_LOAD_SHIFT);
++  }
++  return nelem;
++#endif
+ }
+ 
+ // Get the default path to the core file
 diff --git a/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java b/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java
 index 44e957f54fb0649342adb621498893360a15c5d9..806c7d7b13f25c3dfd48dd8afac6dd1dc70aca5a 100644
 --- a/src/java.base/linux/classes/sun/nio/fs/LinuxFileSystem.java
@@ -797,4 +1034,44 @@ diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.c
 +#endif
    }
  }
+ 
+diff --git a/src/hotspot/cpu/aarch64/assembler_aarch64.cpp b/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
+index 5e5d6c1..f0ac5b2 100644
+--- a/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/assembler_aarch64.cpp
+@@ -24,6 +24,9 @@
+ 
+ #include "asm/assembler.hpp"
+ #include "asm/assembler.inline.hpp"
++#ifdef __ANDROID__
++#include "android_aarch64.hpp"
++#endif
+ #include "asm/macroAssembler.hpp"
+ #include "compiler/disassembler.hpp"
+ #include "immediate_aarch64.hpp"
+@@ -137,6 +140,9 @@ void Address::lea(MacroAssembler *as, Register r) const {
+     break;
+   }
+   case literal: {
++#ifdef __ANDROID__
++    if (android_aarch64::load_tagged_external(*as, r, *this)) break;
++#endif
+     as->code_section()->relocate(as->inst_mark(), rspec());
+     if (rspec().type() == relocInfo::none)
+       __ mov(r, target());
+diff --git a/src/hotspot/cpu/aarch64/upcallLinker_aarch64.cpp b/src/hotspot/cpu/aarch64/upcallLinker_aarch64.cpp
+index 7a0e5aa..34e074b 100644
+--- a/src/hotspot/cpu/aarch64/upcallLinker_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/upcallLinker_aarch64.cpp
+@@ -237,7 +237,11 @@ address UpcallLinker::make_upcall_stub(jobject receiver, Symbol* signature,
+   __ block_comment("} argument shuffle");
+ 
+   __ block_comment("{ load target ");
++#ifdef __ANDROID__
++  __ mov(j_rarg0, (address)receiver);
++#else
+   __ movptr(j_rarg0, (intptr_t)receiver);
++#endif
+   __ far_call(RuntimeAddress(StubRoutines::upcall_stub_load_target()), rscratch1); // puts target Method* in rmethod
+   __ block_comment("} load target ");
  

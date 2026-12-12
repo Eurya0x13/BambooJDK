@@ -18,10 +18,15 @@ tar xf "$freetype_archive" -C "$work/freetype" --strip-components=1
 # git apply must see the source tree as its own root, including in a git checkout.
 git -C "$src" init -q
 # Each OpenJDK file has one patch owner, including the separately built libnet.
+netdir=src/java.base/unix/native/libnet
+if [[ $major == 8 ]]; then netdir=jdk/src/solaris/native/java/net; fi
 patches=("$repo/patches/port-$major.patch" "$repo/patches/platform-$major.patch")
-overlap=$(for p in "${patches[@]}" "$repo/patches/$major.patch"; do
-    git -C "$src" apply --numstat "$p" || exit 1
-done | cut -f3- | sort | uniq -d)
+overlap=$({
+    for p in "${patches[@]}"; do
+        git -C "$src" apply --numstat "$p" | cut -f3-
+    done
+    git -C "$src" apply --numstat "$repo/patches/$major.patch" | cut -f3- | sed "s|^|$netdir/|"
+} | sort | uniq -d)
 if [[ -n $overlap ]]; then
     printf 'Android patches modify the same OpenJDK file:\n%s\n' "$overlap" >&2
     exit 1

@@ -85,10 +85,12 @@ def build(major, arch, work, source, runtime, ndk, java):
         "8": ["jdk/src/solaris/native/java/net/Inet4AddressImpl.c",
               "jdk/src/solaris/native/java/net/Inet6AddressImpl.c",
               "jdk/src/solaris/native/sun/net/spi/DefaultProxySelector.c",
-              "jdk/src/share/native/common/jni_util.h", "jdk/src/share/native/java/net/net_util.c"],
+              "jdk/src/share/native/common/jni_util.h", "jdk/src/share/native/java/net/net_util.c",
+              "jdk/src/solaris/native/java/net/net_util_md.c"],
         "17": ["src/java.base/unix/native/libnet/DefaultProxySelector.c",
                "src/java.base/unix/native/libnet/net_util_md.c"],
-        "21": ["src/java.base/unix/native/libnet/DefaultProxySelector.c"],
+        "21": ["src/java.base/unix/native/libnet/DefaultProxySelector.c",
+               "src/java.base/unix/native/libnet/net_util_md.c"],
     }
     if major in platform_net:
         command("git", "init", "-q", src)
@@ -134,6 +136,7 @@ def build(major, arch, work, source, runtime, ndk, java):
     version_script.write_text("{ global:\n" + "".join("  " + s + ";\n" for s in sorted(exports)) + "local: *; };\n")
     so = work / "libnet.so"
     command(cc, "-shared", "-Wl,-soname,libnet.so,-z,defs,-z,max-page-size=16384",
+            "-Wl,-rpath,$ORIGIN:$ORIGIN/server,--enable-new-dtags",
             "-Wl,--version-script=" + str(version_script), "-o", so, *objects, "-L" + str(lib),
             "-L" + str(lib / "server"), "-lc", "-ljava", "-ljvm", "-ldl")
     if symbols(nm, so) != exports:
@@ -198,6 +201,8 @@ def native_members(major, arch, base, jdk, freetype, net, net_path, work, strip,
     rebuilt = {"libjava.so", "libjvm.so", "libawt.so", "libjpeg.so", "libjavajpeg.so", "libj2gss.so"}
     if major == "8":
         rebuilt.update(("libnio.so", "libmanagement.so", "libfontmanager.so", "libjli.so", "libjdwp.so"))
+    else:
+        rebuilt.add("libmanagement_ext.so")
     if major == "25":
         rebuilt.add("libfontmanager.so")
     for original in sorted(base.rglob("*")):
