@@ -1035,17 +1035,20 @@ diff --git a/hotspot/make/linux/makefiles/adlc.make b/hotspot/make/linux/makefil
 diff --git a/hotspot/make/linux/makefiles/vm.make b/hotspot/make/linux/makefiles/vm.make
 --- a/hotspot/make/linux/makefiles/vm.make
 +++ b/hotspot/make/linux/makefiles/vm.make
-@@ -109,6 +109,9 @@
+@@ -109,6 +109,12 @@
  
  # File specific flags
  CXXFLAGS += $(CXXFLAGS/BYFILE)
 +ifeq ($(USE_CLANG), true)
-+CXXFLAGS += -std=gnu++98 -fmax-type-align=1 -fno-delete-null-pointer-checks
++# Only the Guest router and AArch64 emitter need C++11. Keep the legacy PCH elsewhere.
++PCH_FLAG/jni.o = $(PCH_FLAG/NO_PCH)
++PCH_FLAG/sharedRuntime_aarch64.o = $(PCH_FLAG/NO_PCH)
++CXXFLAGS += $(if $(filter jni.o sharedRuntime_aarch64.o,$@),-std=gnu++11 -Wno-reserved-user-defined-literal,-std=gnu++98) -fmax-type-align=1 -fno-delete-null-pointer-checks
 +endif
  
  # Large File Support
  ifneq ($(LP64), 1)
-@@ -123,7 +126,12 @@
+@@ -123,7 +129,12 @@
  
  # Extra flags from gnumake's invocation or environment
  CFLAGS += $(EXTRA_CFLAGS)

@@ -1,3 +1,4 @@
 *.patch whitespace=-trailing-space
 # Unified diff context adds a leading space before upstream tab-indented lines.
 patches/port-*.patch whitespace=-trailing-space,-space-before-tab
+patches/guest-8.patch whitespace=-trailing-space,-space-before-tab

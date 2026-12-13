@@ -1,0 +1,538 @@
+diff --git a/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp b/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp
+--- a/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp
+@@ -1332,6 +1332,8 @@
+ // block and the check for pending exceptions it's impossible for them
+ // to be thrown.
+ //
++#include "bamboo/callin.inc"
++
+ nmethod* SharedRuntime::generate_native_wrapper(MacroAssembler* masm,
+                                                 const methodHandle& method,
+                                                 int compile_id,
+@@ -1830,7 +1832,35 @@
+   __ lea(rscratch2, Address(rthread, JavaThread::thread_state_offset()));
+   __ stlrw(rscratch1, rscratch2);
+ 
+-  __ rt_call(native_func);
++#ifdef __ANDROID__
++  const BambooGuestStubs* guest = __atomic_load_n(&bamboo_guest_stubs, __ATOMIC_ACQUIRE);
++  address guest_slot = bamboo_guest_slot(guest, native_func);
++  if (guest_slot != nullptr) {
++    // rt_call uses rscratch1 (x8). Dispatch loads the current binding via x17.
++    __ mov(r17, guest_slot);
++    if (guest->version >= 2) {
++      // Pass the address of this carrier's cache, never its current value.
++      __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
++    }
++    native_func = (address)guest->dispatch;
++  }
++#endif
++#if defined(__ANDROID__) && defined(PRODUCT)
++  Label guest_call;
++  int guest_args = 0;
++  if (guest_slot != nullptr && (guest->version == 3 || guest->version == 5) &&
++      !method->is_synchronized() &&
++      out_arg_slots == 0) {
++    guest_args = bamboo_inline_args(out_sig_bt, total_c_args, ret_type, guest->version == 5);
++  }
++  if (guest_args != 0) {
++    __ bl(guest_call);
++  } else
++#endif
++  {
++    __ rt_call(native_func);
++  }
++
+ 
+   // Verify or restore cpu control state after JNI call
+   __ restore_cpu_control_state_after_jni(rscratch1, rscratch2);
+@@ -2162,6 +2192,12 @@
+     }
+   }
+ 
++#if defined(__ANDROID__) && defined(PRODUCT)
++  if (guest_args != 0) {
++    __ bind(guest_call);
++    bamboo_emit_inline(masm, (const BambooGuestStubsV3*)guest, guest_args);
++  }
++#endif
+   __ flush();
+ 
+   nmethod *nm = nmethod::new_native_nmethod(method,
+@@ -2173,6 +2209,17 @@
+                                             (is_static ? in_ByteSize(klass_offset) : in_ByteSize(receiver_offset)),
+                                             in_ByteSize(lock_slot_offset*VMRegImpl::stack_slot_size),
+                                             oop_maps);
++#ifdef __ANDROID__
++  if (nm != nullptr && guest_slot != nullptr) {
++    __atomic_fetch_add(&bamboo_guest_wrapper_count, (jlong)1, __ATOMIC_RELAXED);
++#ifdef PRODUCT
++    if (guest_args != 0) {
++      __atomic_fetch_add(&bamboo_guest_inline_count, (jlong)1, __ATOMIC_RELAXED);
++    }
++#endif
++  }
++#endif
++
+ 
+   return nm;
+ }
+diff --git a/src/hotspot/cpu/aarch64/templateInterpreterGenerator_aarch64.cpp b/src/hotspot/cpu/aarch64/templateInterpreterGenerator_aarch64.cpp
+--- a/src/hotspot/cpu/aarch64/templateInterpreterGenerator_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/templateInterpreterGenerator_aarch64.cpp
+@@ -65,7 +65,7 @@
+ // if too small.
+ // Run with +PrintInterpreter to get the VM to print out the size.
+ // Max size with JVMTI
+-int TemplateInterpreter::InterpreterCodeSize = 200 * 1024;
++int TemplateInterpreter::InterpreterCodeSize = 202 * 1024;
+ 
+ #define __ Disassembler::hook<InterpreterMacroAssembler>(__FILE__, __LINE__, _masm)->
+ 
+@@ -1189,6 +1189,10 @@
+ // Interpreter stub for calling a native method. (asm interpreter)
+ // This sets up a somewhat different looking stack for calling the
+ // native method than the typical interpreter frame setup.
++#if defined(__ANDROID__) && defined(PRODUCT)
++extern void bamboo_select_interpreter_target(MacroAssembler*, Label&);
++extern void bamboo_emit_interpreter_entry(MacroAssembler*);
++#endif
+ address TemplateInterpreterGenerator::generate_native_entry(bool synchronized) {
+   // determine code generation flags
+   bool inc_counter  = UseCompiler || CountCompiledCalls;
+@@ -1417,6 +1421,10 @@
+   __ push_cont_fastpath();
+ 
+   // Call the native method.
++#if defined(__ANDROID__) && defined(PRODUCT)
++  Label guest_entry;
++  bamboo_select_interpreter_target(_masm, guest_entry);
++#endif
+   __ blr(r10);
+ 
+   __ pop_cont_fastpath();
+@@ -1657,6 +1665,10 @@
+     generate_counter_overflow(continue_after_compile);
+   }
+ 
++#if defined(__ANDROID__) && defined(PRODUCT)
++  __ bind(guest_entry);
++  bamboo_emit_interpreter_entry(_masm);
++#endif
+   return entry_point;
+ }
+ 
+diff --git a/src/hotspot/os/linux/bambooGuestLoader_linux.cpp b/src/hotspot/os/linux/bambooGuestLoader_linux.cpp
+new file mode 100644
+--- /dev/null
++++ b/src/hotspot/os/linux/bambooGuestLoader_linux.cpp
+@@ -0,0 +1,2 @@
++#include "memory/allocation.hpp"
++#include "bamboo/loader.inc"
+diff --git a/src/hotspot/share/include/jvm.h b/src/hotspot/share/include/jvm.h
+--- a/src/hotspot/share/include/jvm.h
++++ b/src/hotspot/share/include/jvm.h
+@@ -167,6 +167,10 @@
+ 
+ JNIEXPORT void * JNICALL
+ JVM_FindLibraryEntry(void *handle, const char *name);
++JNIEXPORT jstring JNICALL
++JVM_BambooNativeSignature(JNIEnv *env, jstring entryName);
++
++
+ 
+ JNIEXPORT jboolean JNICALL
+ JVM_IsSupportedJNIVersion(jint version);
+diff --git a/src/hotspot/share/prims/jni.cpp b/src/hotspot/share/prims/jni.cpp
+--- a/src/hotspot/share/prims/jni.cpp
++++ b/src/hotspot/share/prims/jni.cpp
+@@ -2411,6 +2411,8 @@
+ 
+ 
+ 
++#include "bamboo/arrayCache.inc"
++
+ #define DEFINE_GETSCALARARRAYELEMENTS(ElementType,Result \
+                                       , EntryProbe, ReturnProbe) \
+ \
+@@ -2431,7 +2433,7 @@
+     result = (ElementType*)get_bad_address(); \
+   } else { \
+     /* JNI Specification states return null on OOM */                    \
+-    result = NEW_C_HEAP_ARRAY_RETURN_NULL(ElementType, len, mtInternal); \
++    result = bamboo_elements_alloc<ElementType>(thread, len);            \
+     if (result != nullptr) {                                             \
+       /* copy the array to the c chunk */                                \
+       ArrayAccess<>::arraycopy_to_native(a, typeArrayOopDesc::element_offset<ElementType>(0), \
+@@ -2486,7 +2488,7 @@
+       ArrayAccess<>::arraycopy_from_native(buf, a, typeArrayOopDesc::element_offset<ElementType>(0), len); \
+     } \
+     if ((mode == 0) || (mode == JNI_ABORT)) { \
+-      FreeHeap(buf); \
++      bamboo_elements_free(buf, len); \
+     } \
+   } \
+   ReturnProbe; \
+@@ -3407,6 +3409,8 @@
+ };
+ 
+ 
++#include "bamboo/router.inc"
++
+ // For jvmti use to modify jni function table.
+ // Java threads in native contiues to run until it is transitioned
+ // to VM at safepoint. Before the transition or before it is blocked
+@@ -3423,6 +3427,12 @@
+ }
+ 
+ void quicken_jni_functions() {
++#if defined(__ANDROID__) && defined(AARCH64)
++  // Pin the table address once, never its entries. Fast getters and
++  // JVMTI replacements keep updating this same live table.
++  bamboo_host_table = jni_functions();
++#endif
++
+   // Replace Get<Primitive>Field with fast versions
+   if (UseFastJNIAccessors && !VerifyJNIFields && !CheckJNICalls) {
+     address func;
+@@ -3895,6 +3905,31 @@
+ }
+ 
+ 
++#if defined(__ANDROID__) && defined(AARCH64)
++typedef int (*BambooGuestDetach)(JNIEnv*);
++static BambooGuestDetach bamboo_guest_detach = nullptr;
++static __thread bool bamboo_detaching = false;
++
++// The SDK stays resident for the VM lifetime and coordinates a concurrent
++// shutdown with calls that have already acquired the old pointer.
++JNIEXPORT void JNICALL JVM_BambooSetGuestDetachV1(BambooGuestDetach callback) {
++  __atomic_store_n(&bamboo_guest_detach, callback, __ATOMIC_RELEASE);
++}
++
++static bool bamboo_prepare_detach(JNIEnv* env) {
++  if (bamboo_detaching) return false;
++  BambooGuestDetach callback = __atomic_load_n(&bamboo_guest_detach, __ATOMIC_ACQUIRE);
++  if (callback == nullptr) return true;
++
++  // Already in native state. The SDK filters helpers and the control lane.
++  // A recursive detach must not invalidate the outer callback's JNIEnv.
++  bamboo_detaching = true;
++  int result = callback(env);
++  bamboo_detaching = false;
++  return result == 0;
++}
++#endif
++
+ jint JNICALL jni_DetachCurrentThread(JavaVM *vm)  {
+   HOTSPOT_JNI_DETACHCURRENTTHREAD_ENTRY(vm);
+   if (vm_created == NOT_CREATED) {
+@@ -3925,6 +3960,14 @@
+     // Can't detach a thread that's running java, that can't work.
+     return JNI_ERR;
+   }
++
++#if defined(__ANDROID__) && defined(AARCH64)
++  if (!bamboo_prepare_detach(thread->jni_environment())) {
++    HOTSPOT_JNI_DETACHCURRENTTHREAD_RETURN((uint32_t) JNI_ERR);
++    return JNI_ERR;
++  }
++#endif
++
+ 
+   // We are going to VM, change W^X state to the expected one.
+   MACOS_AARCH64_ONLY(thread->enable_wx(WXWrite));
+diff --git a/src/hotspot/share/prims/jniCheck.cpp b/src/hotspot/share/prims/jniCheck.cpp
+--- a/src/hotspot/share/prims/jniCheck.cpp
++++ b/src/hotspot/share/prims/jniCheck.cpp
+@@ -1704,7 +1704,12 @@
+                                                                   array, \
+                                                                   isCopy); \
+     if (result != nullptr) { \
+-      result = (ElementType *) check_jni_wrap_copy_array(thr, array, result); \
++      ElementType *original = result; \
++      result = (ElementType *) check_jni_wrap_copy_array(thr, array, original); \
++      /* The caller cannot release a copy it never received. */ \
++      if (result == nullptr) { \
++        UNCHECKED()->Release##Result##ArrayElements(env, array, original, JNI_ABORT); \
++      } \
+     } \
+     functionExit(thr); \
+     return result; \
+diff --git a/src/hotspot/share/prims/jvmtiEnv.cpp b/src/hotspot/share/prims/jvmtiEnv.cpp
+--- a/src/hotspot/share/prims/jvmtiEnv.cpp
++++ b/src/hotspot/share/prims/jvmtiEnv.cpp
+@@ -3658,6 +3658,10 @@
+ // function_table - pre-checked for null
+ jvmtiError
+ JvmtiEnv::SetJNIFunctionTable(const jniNativeInterface* function_table) {
++#if defined(__ANDROID__) && defined(AARCH64)
++  extern bool bamboo_contains_router(const JNINativeInterface_* table);
++  if (bamboo_contains_router(function_table)) return JVMTI_ERROR_ILLEGAL_ARGUMENT;
++#endif
+   // Copy jni function table at safepoint.
+   VM_JNIFunctionTableCopier copier(function_table);
+   VMThread::execute(&copier);
+@@ -3672,7 +3676,11 @@
+   *function_table=(jniNativeInterface*)jvmtiMalloc(sizeof(jniNativeInterface));
+   if (*function_table == nullptr)
+     return JVMTI_ERROR_OUT_OF_MEMORY;
++#if defined(__ANDROID__) && defined(AARCH64)
++  memcpy(*function_table, jni_functions(), sizeof(jniNativeInterface));
++#else
+   memcpy(*function_table,(JavaThread::current())->get_jni_functions(),sizeof(jniNativeInterface));
++#endif
+   return JVMTI_ERROR_NONE;
+ } /* end GetJNIFunctionTable */
+ 
+diff --git a/src/hotspot/share/prims/nativeLookup.cpp b/src/hotspot/share/prims/nativeLookup.cpp
+--- a/src/hotspot/share/prims/nativeLookup.cpp
++++ b/src/hotspot/share/prims/nativeLookup.cpp
+@@ -249,6 +249,37 @@
+   return nullptr;
+ }
+ 
++#include "jvm.h"
++#include "runtime/jniHandles.inline.hpp"
++// ClassLoader.findNative forwards the same String to each candidate library.
++// Keep the descriptor tied to that lookup, including nested resolutions. The
++// enclosing methodHandle and Handle stay rooted across Java calls and GC.
++class BambooNativeLookup : public StackObj {
++  static __thread BambooNativeLookup* _current;
++  BambooNativeLookup* const _previous;
++  const Handle& _name;
++  const methodHandle& _method;
++
++ public:
++  BambooNativeLookup(const Handle& name, const methodHandle& method)
++    : _previous(_current), _name(name), _method(method) { _current = this; }
++  ~BambooNativeLookup() { _current = _previous; }
++
++  static Symbol* signature(oop name) {
++    if (_current == nullptr || _current->_name() != name) return nullptr;
++    return _current->_method->signature();
++  }
++};
++
++__thread BambooNativeLookup* BambooNativeLookup::_current = nullptr;
++
++JVM_ENTRY(jstring, JVM_BambooNativeSignature(JNIEnv* env, jstring entryName))
++  Symbol* signature = BambooNativeLookup::signature(JNIHandles::resolve(entryName));
++  if (signature == nullptr) return nullptr;
++  Handle value = java_lang_String::create_from_symbol(signature, CHECK_NULL);
++  return (jstring)JNIHandles::make_local(THREAD, value());
++JVM_END
++
+ address NativeLookup::lookup_style(const methodHandle& method, char* pure_name, const char* long_name, int args_size, TRAPS) {
+   address entry;
+   const char* jni_name = compute_complete_jni_name(pure_name, long_name, args_size);
+@@ -274,6 +305,7 @@
+   Klass*   klass = vmClasses::ClassLoader_klass();
+   Handle jni_class(THREAD, method->method_holder()->java_mirror());
+   Handle jni_name_arg = java_lang_String::create_from_str(jni_name, CHECK_NULL);
++  BambooNativeLookup lookup(jni_name_arg, method);
+   Handle java_name_arg = java_lang_String::create_from_str(method->name()->as_C_string(), CHECK_NULL);
+ 
+   JavaCallArguments args;
+diff --git a/src/hotspot/share/runtime/javaThread.hpp b/src/hotspot/share/runtime/javaThread.hpp
+--- a/src/hotspot/share/runtime/javaThread.hpp
++++ b/src/hotspot/share/runtime/javaThread.hpp
+@@ -1312,6 +1312,46 @@
+   static bool has_oop_handles_to_release() {
+     return _oop_handle_list != nullptr;
+   }
++
++ private:
++#if defined(__ANDROID__) && defined(AARCH64)
++  // Keep the carrier cache last so existing offsets do not move. Only the
++  // owning pthread may access these non-oop pointers. V2 uses tls alone.
++  // V3 enter/leave save and restore guest_sp and domain for nested borrows.
++  struct {
++    void* tls;
++    void* guest_sp;
++    void* domain;
++  } _bamboo_carrier = {};
++
++ public:
++  // Only the owning pthread registers a borrowed stack. Keep this separate
++  // from the SDK's three-word V3 state, which changes on nested calls.
++  struct BambooEnvRoute {
++    uintptr_t low;
++    uintptr_t high;
++    JNIEnv* private_env;
++    uintptr_t owner_tp;
++    // Slot routes for borrowed carriers only. Published and retired with the route.
++    void* const* active_context;
++    const void* slot_table;
++    bool vm_array_cache;
++  };
++ private:
++  BambooEnvRoute _bamboo_env_route = {};
++ public:
++  BambooEnvRoute* bamboo_env_route() { return &_bamboo_env_route; }
++  static ByteSize bamboo_env_route_offset() {
++    return byte_offset_of(JavaThread, _bamboo_env_route);
++  }
++#endif
++
++#if defined(__ANDROID__) && defined(AARCH64)
++  static ByteSize bamboo_carrier_tls_offset() {
++    return byte_offset_of(JavaThread, _bamboo_carrier);
++  }
++#endif
++
+ };
+ 
+ inline JavaThread* JavaThread::current_or_null() {
+diff --git a/src/hotspot/share/runtime/os.hpp b/src/hotspot/share/runtime/os.hpp
+--- a/src/hotspot/share/runtime/os.hpp
++++ b/src/hotspot/share/runtime/os.hpp
+@@ -167,6 +167,7 @@
+   int saved_errno() { return _e; }
+ };
+ 
++class BambooGuestAccess;
+ class os: AllStatic {
+   friend class VMStructs;
+   friend class JVMCIVMStructs;
+@@ -779,6 +780,15 @@
+ 
+   // Unload library
+   static void  dll_unload(void *lib);
++
++#ifdef __ANDROID__
++  // ClassLoader JNI operations only. The untyped APIs above stay host-only.
++  static jint dll_load_jni(JNIEnv* env, jobject lib, jstring path, jboolean throw_if_fail);
++  static jlong dll_lookup_jni(JNIEnv* env, const BambooGuestAccess& guest, jlong handle,
++                              jstring name, jstring descriptor);
++  static jboolean dll_unload_jni(JNIEnv* env, jlong handle);
++#endif
++
+ 
+   // Lookup the named function. This is used by the static JDK.
+   static void* lookup_function(const char* name);
+diff --git a/src/hotspot/share/runtime/threads.cpp b/src/hotspot/share/runtime/threads.cpp
+--- a/src/hotspot/share/runtime/threads.cpp
++++ b/src/hotspot/share/runtime/threads.cpp
+@@ -938,6 +938,50 @@
+ //   + Delete this thread
+ //   + Return to caller
+ 
++#if defined(__ANDROID__) && defined(AARCH64)
++typedef jint (JNICALL *BambooGuestExit)(JNIEnv*);
++static BambooGuestExit bamboo_guest_exit = nullptr;
++
++// Only libjava arms this one-shot request, after a host quiescence promise.
++// An explicit successful stop cancels an outstanding request.
++extern "C" JNIEXPORT jint JNICALL JVM_BambooSetGuestExitV1(BambooGuestExit callback) {
++  if (callback == nullptr) {
++    __atomic_store_n(&bamboo_guest_exit, callback, __ATOMIC_RELEASE);
++    return JNI_OK;
++  }
++  BambooGuestExit empty = nullptr;
++  return __atomic_compare_exchange_n(&bamboo_guest_exit, &empty, callback, false,
++                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? JNI_OK : JNI_ERR;
++}
++
++static void bamboo_stop_at_destroy(JavaThread* thread) {
++  BambooGuestExit stop = __atomic_exchange_n(&bamboo_guest_exit, (BambooGuestExit)nullptr,
++                                              __ATOMIC_ACQ_REL);
++  if (stop == nullptr) return;
++
++  jint rc;
++  {
++    // The daemon must be able to enter the VM and detach while we wait.
++    ThreadToNativeFromVM in_native(thread);
++    JNIEnv* env = thread->jni_environment();
++    rc = stop(env);
++    if (env->ExceptionCheck()) {
++      // DestroyJavaVM has no caller to receive a Java exception after teardown.
++      env->ExceptionClear();
++      if (rc == 0) rc = JNI_ERR;
++    }
++  }
++  // Java shutdown hooks have already run. Do not retry or force retirement.
++  if (rc == EBUSY) {
++    log_warning(jni)("Bamboo Guest stop busy at DestroyJavaVM, no retry");
++  } else if (rc != 0) {
++    log_warning(jni)("Bamboo Guest stop failed at DestroyJavaVM: %d", rc);
++  } else {
++    log_info(jni)("Bamboo Guest stopped at DestroyJavaVM");
++  }
++}
++#endif
++
+ void Threads::destroy_vm() {
+   JavaThread* thread = JavaThread::current();
+ 
+@@ -970,6 +1014,10 @@
+ 
+   // run Java level shutdown hooks
+   thread->invoke_shutdown_hooks();
++#if defined(__ANDROID__) && defined(AARCH64)
++  bamboo_stop_at_destroy(thread);
++#endif
++
+ 
+   before_exit(thread);
+ 
+diff --git a/src/java.base/share/native/libjava/NativeLibraries.c b/src/java.base/share/native/libjava/NativeLibraries.c
+--- a/src/java.base/share/native/libjava/NativeLibraries.c
++++ b/src/java.base/share/native/libjava/NativeLibraries.c
+@@ -36,27 +36,7 @@
+ typedef jint (JNICALL *JNI_OnLoad_t)(JavaVM *, void *);
+ typedef void (JNICALL *JNI_OnUnload_t)(JavaVM *, void *);
+ 
+-static jfieldID handleID;
+-static jfieldID jniVersionID;
+-static void *procHandle;
+-
+-static jboolean initIDs(JNIEnv *env)
+-{
+-    if (handleID == 0) {
+-        jclass nlClz =
+-            (*env)->FindClass(env, "jdk/internal/loader/NativeLibraries$NativeLibraryImpl");
+-        if (nlClz == 0)
+-            return JNI_FALSE;
+-        handleID = (*env)->GetFieldID(env, nlClz, "handle", "J");
+-        if (handleID == 0)
+-            return JNI_FALSE;
+-        jniVersionID = (*env)->GetFieldID(env, nlClz, "jniVersion", "I");
+-        if (jniVersionID == 0)
+-            return JNI_FALSE;
+-        procHandle = getProcessHandle();
+-    }
+-    return JNI_TRUE;
+-}
++#include "bamboo/runtime.inc"
+ 
+ /*
+  * Support for finding JNI_On(Un)Load_<lib_name> if it exists.
+@@ -110,6 +90,10 @@
+     void * handle;
+     jboolean loaded = JNI_FALSE;
+ 
++    if (!isBuiltin) {
++        jint result = JVM_BambooLoadGuestV1(env, lib, name, throwExceptionIfFail);
++        if (result != GW_PASS) return result == GW_OK ? JNI_TRUE : JNI_FALSE;
++    }
+     if (!initIDs(env))
+         return JNI_FALSE;
+ 
+@@ -186,6 +170,7 @@
+ 
+     if (!initIDs(env))
+         return;
++    if (!isBuiltin && JVM_BambooUnloadGuestV1(env, address)) return;
+     cname = JNU_GetStringPlatformChars(env, name, 0);
+     if (cname == NULL) {
+         return;
+@@ -218,6 +203,7 @@
+     const char *cname;
+     jlong res;
+ 
++    if (JVM_BambooFindGuestV1(env, handle, name, &res)) return res;
+     cname = (*env)->GetStringUTFChars(env, name, 0);
+     if (cname == 0)
+         return jlong_zero;

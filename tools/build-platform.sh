@@ -21,6 +21,9 @@ git -C "$src" init -q
 netdir=src/java.base/unix/native/libnet
 if [[ $major == 8 ]]; then netdir=jdk/src/solaris/native/java/net; fi
 patches=("$repo/patches/port-$major.patch" "$repo/patches/platform-$major.patch")
+patches+=("$repo/patches/guest-$major.patch")
+cp -R "$repo/src/guest" "$work/include/bamboo"
+printf '#define BAMBOO_JAVA %s\n' "$major" > "$work/include/bambooVersion.h"
 overlap=$({
     for p in "${patches[@]}"; do
         git -C "$src" apply --numstat "$p" | cut -f3-
