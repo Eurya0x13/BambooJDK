@@ -47,6 +47,15 @@ jobs:
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/jni_array_cache.py --major "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
+      - name: Check Guest carrier registration and rollback
+        env:
+          MAJOR: ${{ matrix.java }}
+        run: |
+          printf '#define BAMBOO_JAVA %s\n' "$MAJOR" > "$RUNNER_TEMP/bambooVersion.h"
+          clang -std=gnu11 -Werror -pthread -fsanitize=address,undefined \
+            -I"$RUNNER_TEMP" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            -Isrc/guest tests/GuestCarrierCheck.c -o "$RUNNER_TEMP/guest-carrier"
+          "$RUNNER_TEMP/guest-carrier"
       - name: Check AArch64 logical immediate encoding
         if: matrix.java == 8
         run: |
