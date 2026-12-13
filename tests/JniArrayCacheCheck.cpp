@@ -55,6 +55,7 @@ struct Arr {
   int n;
   void* data;
   int length() { return n; }
+  void* tag_at_addr(int) { return data; }
 };
 using typeArrayOop = Arr*;
 struct JNIHandles {
@@ -88,11 +89,25 @@ struct ArrayAccess {
 void* get_bad_address() {
   return (void*)0x123000;
 }
+#if BAMBOO_JAVA == 8
+#define JNI_QUICK_ENTRY JNI_ENTRY_NO_PRESERVE
+#define JNIWrapper(...)
+#define DTRACE_PROBE(...)
+#define DTRACE_PROBE1(...)
+#define DTRACE_PROBE3(...)
+#define DTRACE_PROBE4(...)
+#define ARRAY_ARGS(T, N) ignore, T, N, tag
+#elif BAMBOO_JAVA == 25
+#define ARRAY_ARGS(T, N) T, N, (void)0, (void)0
+#else
+#define ARRAY_ARGS(T, N) ignore, T, N, tag, (void)0, (void)0
+#endif
 #include "macros.inc"
+#define EXPAND_ARRAY(fn, args) fn(args)
 #define MAKE(T, N)                                                   \
   using T##Array = Arr*;                                             \
-  DEFINE_GETSCALARARRAYELEMENTS(ignore, T, N, tag, (void)0, (void)0) \
-  DEFINE_RELEASESCALARARRAYELEMENTS(ignore, T, N, tag, (void)0, (void)0)
+  EXPAND_ARRAY(DEFINE_GETSCALARARRAYELEMENTS, ARRAY_ARGS(T, N))     \
+  EXPAND_ARRAY(DEFINE_RELEASESCALARARRAYELEMENTS, ARRAY_ARGS(T, N))
 using jchar = unsigned short;
 using jshort = short;
 using jlong = long;
@@ -192,7 +207,8 @@ void test(Get get, Release put) {
   T data[limit+1] = {};
   Arr t{0, data};
   auto p = get(&a, &t, &c);
-  assert(p == get_bad_address() && !c);
+  // The 8u empty-array path leaves isCopy untouched.
+  assert(p == get_bad_address() && c == (BAMBOO_JAVA == 8 ? 9 : JNI_FALSE));
   put(&b, &t, p, 0);
   for (int n : {1, 1024 / int(sizeof(T)), 1024 / int(sizeof(T)) + 1, 4096 / int(sizeof(T)), limit - 1, limit, limit + 1}) {
     t.n = n;
@@ -299,7 +315,46 @@ static void test_guard_oom(JavaThread* owner) {
   puts("PASS CheckJNI guard OOM rolls back empty, cached and ordinary copies exactly once");
 }
 
+#if BAMBOO_JAVA == 8
+struct GuardedMemory {
+  static void free_copy(void* p) { free(p); }
+};
+static void* check_wrapped_array(JavaThread*, const char*, void* obj, void*, size_t* size) {
+  *size = sizeof(jint);
+  return obj;
+}
+struct Printer { void print_cr(...) {} };
+static Printer* tty;
+#define PTR_FORMAT "%p"
+#define p2i(x) (x)
+#define NativeReportJNIFatalError(...) abort()
+#include "release.inc"
+#undef PTR_FORMAT
+#undef p2i
+#undef NativeReportJNIFatalError
+static void test_checked_commit() {
+  for (int mode : {JNI_ABORT, 0}) {
+    jint value = 0;
+    auto* buf = static_cast<jint*>(malloc(sizeof(jint)));
+    *buf = 11;
+    assert(check_wrapped_array_release(nullptr, "", &value, buf, JNI_COMMIT, JNI_FALSE) == &value);
+    assert(value == 11);
+    *buf = 22;
+    check_wrapped_array_release(nullptr, "", &value, buf, mode, JNI_FALSE);
+    assert(value == (mode == JNI_ABORT ? 11 : 22));
+  }
+  jint value = 0;
+  auto* buf = static_cast<jint*>(malloc(sizeof(jint)));
+  *buf = 33;
+  check_wrapped_array_release(nullptr, "", &value, buf, JNI_COMMIT, JNI_TRUE);
+  assert(value == 33);
+}
+#endif
+
 int main(int argc, char** argv) {
+#if BAMBOO_JAVA == 8
+  test_checked_commit();
+#endif
   JavaThread t{true}, plain{false};
   auto raw = bamboo_elements_alloc<int>(&t, 128);
   assert(live == 1);

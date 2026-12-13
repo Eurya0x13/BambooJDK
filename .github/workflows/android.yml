@@ -47,11 +47,15 @@ jobs:
         run: |
           python3 tools/build.py "$MAJOR" --arch "$ARCH"
           if [[ "$ARCH" == aarch64 ]]; then ARCH=arm64; fi
+          python3 tests/guest_profile.py "$MAJOR" "$ARCH" dist
           cd dist
           sha256sum "jre$MAJOR-android-$ARCH.tar.xz" > SHA256SUMS
-          if [[ "$MAJOR" == 21 ]]; then
-            sha256sum "jre$MAJOR-android-$ARCH.guest.json" >> SHA256SUMS
-          fi
+          sha256sum "jre$MAJOR-android-$ARCH.guest.json" >> SHA256SUMS
+      - name: Check Guest JNI array ownership and loader shutdown
+        if: matrix.arch == 'aarch64'
+        env:
+          MAJOR: ${{ matrix.java }}
+        run: python3 tests/jni_array_cache.py --major "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - name: Check AArch64 logical immediate encoding
         if: matrix.java == 8 && matrix.arch == 'aarch64'
         run: |
@@ -134,12 +138,10 @@ jobs:
               name="jre${major}-android-${arch}"
               (cd "artifacts/$name" && sha256sum -c SHA256SUMS)
               cp "artifacts/$name/$name.tar.xz" release/
-              if [[ "$major" == 21 ]]; then
-                cp "artifacts/$name/$name.guest.json" release/
-              fi
+              cp "artifacts/$name/$name.guest.json" release/
             done
           done
-          (cd release && sha256sum jre*-android-*.tar.xz jre21-android-*.guest.json > SHA256SUMS)
+          (cd release && sha256sum jre*-android-*.tar.xz jre*-android-*.guest.json > SHA256SUMS)
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

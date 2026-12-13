@@ -7,9 +7,6 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-JNI = Path("src/hotspot/share/prims/jni.cpp")
-CHECK = JNI.with_name("jniCheck.cpp")
-LOADER = Path("src/hotspot/os/linux/bambooGuestLoader_linux.cpp")
 
 
 def section(text, first, after):
@@ -17,8 +14,12 @@ def section(text, first, after):
     return text[start:text.index(after, start)]
 
 
-def prepare(work, archive):
-    wanted = {JNI, CHECK}
+def prepare(work, archive, major):
+    jni_path = Path("hotspot/src/share/vm/prims/jni.cpp" if major == "8"
+                    else "src/hotspot/share/prims/jni.cpp")
+    check_path = jni_path.with_name("jniCheck.cpp")
+    shared = ROOT / "src/guest"
+    wanted = {jni_path, check_path}
     with tarfile.open(archive, "r:gz") as source:
         for entry in source:
             path = Path(*Path(entry.name).parts[1:])
@@ -32,18 +33,22 @@ def prepare(work, archive):
         raise ValueError(f"Missing {wanted} in {archive}")
 
     subprocess.run(["git", "init", "-q", work], check=True)
-    for patch in ("port-21.patch", "platform-21.patch"):
+    for patch in (f"port-{major}.patch", f"platform-{major}.patch", f"guest-{major}.patch"):
         subprocess.run(["git", "-C", work, "apply", "--allow-empty",
-                        f"--include={JNI}", f"--include={CHECK}", f"--include={LOADER}",
+                        f"--include={jni_path}", f"--include={check_path}",
                         ROOT / "patches" / patch], check=True)
-    jni = (work / JNI).read_text()
-    loader = (work / LOADER).read_text()
-    start = jni.rindex("#if defined(__ANDROID__)", 0, jni.index("namespace BambooArrayCache"))
-    (work / "pool.inc").write_text(jni[start:jni.index("#define DEFINE_GETSCALARARRAYELEMENTS", start)])
+    jni = (work / jni_path).read_text()
+    if '#include "bamboo/arrayCache.inc"' not in jni:
+        raise ValueError("Missing HotSpot array cache")
+    loader = (shared / "loader.inc").read_text()
+    (work / "pool.inc").write_text((shared / "arrayCache.inc").read_text())
     macros = [section(jni, f"#define DEFINE_{op}SCALARARRAYELEMENTS", "\nJNI_END") + "\nJNI_END\n"
               for op in ("GET", "RELEASE")]
     (work / "macros.inc").write_text("".join(macros))
-    checked = (work / CHECK).read_text()
+    checked = (work / check_path).read_text()
+    if major == "8":
+        (work / "release.inc").write_text(
+            section(checked, "static void* check_wrapped_array_release(", "\n}") + "\n}\n")
     (work / "checked.inc").write_text(
         section(checked, "#define WRAPPER_GetScalarArrayElements", "\nJNI_END") + "\nJNI_END\n")
     (work / "loader.inc").write_text(
@@ -54,13 +59,14 @@ def prepare(work, archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="OpenJDK 21 source tar.gz")
+    parser.add_argument("archive", type=Path, help="Pinned OpenJDK source tar.gz")
+    parser.add_argument("--major", choices=("8", "17", "21", "25"), default="21")
     parser.add_argument("--arm64", action="store_true", help="also cross-compile and run with qemu-aarch64")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        prepare(work, args.archive)
-        sources = ["-std=c++17", "-O2", "-pthread", "-I", work, ROOT / "tests/JniArrayCacheCheck.cpp"]
+        prepare(work, args.archive, args.major)
+        sources = [f"-DBAMBOO_JAVA={args.major}", "-std=c++17", "-O2", "-pthread", "-I", work, ROOT / "tests/JniArrayCacheCheck.cpp"]
         commands = [(["clang++", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"], [])]
         if args.arm64:
             commands.append((["aarch64-linux-gnu-g++", "-static"], ["qemu-aarch64"]))
