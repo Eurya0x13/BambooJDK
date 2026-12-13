@@ -11,7 +11,7 @@ Android ARM64 and x86_64 runtimes for BambooLauncher, targeting Android 10 (API 
 
 ## Patch ownership
 
-BambooJDK applies its local `port-<major>.patch` and `platform-<major>.patch` directly to the OpenJDK commit in the catalog. The former contains the imported Android port and the latter owns every source file touched by BambooJDK's platform changes, including its complete port adaptations. The networking library is built separately from pristine sources with `<major>.patch`. The build rejects a source file listed in more than one of these three patches. The AAMC runtime archive supplies the separately pinned binary baseline and class libraries. Packaging installs the updated OpenJDK classes into Java 8's `lib/rt.jar` or the modular runtime's `lib/modules` so they take effect when the launcher creates the JVM through JNI.
+Each OpenJDK file has one patch owner. `port-<major>.patch` imports the Android port, `platform-<major>.patch` contains platform fixes, and `guest-<major>.patch` connects that release's HotSpot and libjava to the [shared Guest implementation](src/guest). The networking library builds separately from pristine sources with `<major>.patch`. The build rejects overlapping patches. The AAMC runtime archive supplies the separately pinned binary baseline and class libraries. Packaging installs the updated OpenJDK classes into Java 8's `lib/rt.jar` or the modular runtime's `lib/modules` so they take effect when the launcher creates the JVM through JNI.
 
 The imported port derives from AngelAuraMC and PojavLauncher. The source snapshots used for the import are [Java 8](https://github.com/AngelAuraMC/angelauramc-openjdk-build/tree/f03a5a05d76394bc3e91317e9ff4b8c21e5cb802), [Java 17 and 21](https://github.com/AngelAuraMC/angelauramc-openjdk-build/tree/4527b5a73dcf3f890b45eab4c6a91651ea28a5ea), and [Java 25](https://github.com/AngelAuraMC/angelauramc-openjdk-build/tree/4ed3485c42cac45c8e5db66c7284ef0c9501827f).
 
@@ -28,9 +28,24 @@ The imported port derives from AngelAuraMC and PojavLauncher. The source snapsho
 
 On Java 8, 17 and 21, a compiled virtual call can cache a `CompiledICHolder*`. The upstream ARM64 move sequence encodes bits 0–47, which discards the top byte of a tagged holder pointer before reclamation. Java 25 uses the slot for a `CompiledICData*` installed during nmethod initialization. On Android the literal preserves all 64 bits in both cases, and C2 obtains the return-PC offset from the call emitter. [Upstream call-site encoding](https://github.com/openjdk/jdk21u/blob/060c4f7589e7f13febd402f4dac3320f4c032b08/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp#L992) · [Upstream reclamation](https://github.com/openjdk/jdk21u/blob/060c4f7589e7f13febd402f4dac3320f4c032b08/src/hotspot/share/code/icBuffer.cpp#L248) · [BambooJDK patch](patches/platform-21.patch)
 
-## Guest JNI on Java 21
+## Guest JNI on Android
 
-Android Java 21 on ARM64 can start glibc-worker directly from libjava.
+All four Android ARM64 runtimes can start glibc-worker directly from libjava.
+Choose the manifest that matches the packaged runtime. The native loader
+family follows the actual ClassLoader signature in the pinned update.
+
+| Java | Loader family | JNI GetVersion | Slots including reserved | Last JNI function |
+| --- | --- | --- | --- | --- |
+| 8 | 1 | `0x00010008` | 233 | `GetObjectRefType` |
+| 17 | 5 | `0x000a0000` | 234 | `GetModule` |
+| 21 | 6 | `0x00150000` | 235 | `IsVirtualThread` |
+| 25 | 6 | `0x00180000` | 236 | `GetStringUTFLengthAsLong` |
+
+Java 8 uses `ClassLoader$NativeLibrary` and stores the ARM64 libraries under
+`lib/aarch64`. The modular runtimes use `NativeLibraries` and `lib`.
+The pinned 17u has the three-boolean load signature. Only JNI loads of
+external libraries enter the Guest loader, preserving `throwExceptionIfFail`.
+
 Ordinary JVM startup and platform JNI libraries work without a bridge.
 The host verifies the runtime, loads the matching bridge DSO and resolves
 these libjava exports on the selected HotSpot VM.
@@ -68,7 +83,8 @@ class loader. Keep the configuration valid until Start returns and follow
 the SDK lifetime requirements for resources referenced by the configuration.
 
 With `guest_process_init=1`, the attached owner initializes
-`java.lang.ProcessImpl` before calling into the SDK. This lets the JDK
+`java.lang.UNIXProcess` on Java 8 or `java.lang.ProcessImpl` on later releases
+before calling into the SDK. This lets the JDK
 complete its existing SIGCHLD setup before the runtime snapshots signal
 dispositions. Initialization failures reach the Start caller before
 loader publication. Take the snapshot during runtime startup, after the
@@ -180,16 +196,18 @@ restores Guest SP and domain in the other two words for each nested
 inline call. Android ARM64 product wrappers can emit the stack switch
 for unsynchronized JNI methods with up to six integral arguments after
 the receiver or class, and an integral or void result. This includes
-CheckJNI. Other shapes and tagged FP slots use V2-compatible dispatch.
+CheckJNI. With the V5 stub table, reference arguments and results also
+qualify if all arguments fit in registers. Other shapes and tagged slots
+use V2-compatible dispatch.
 `JVM_BambooGuestInlineCountV1` counts successfully generated wrappers
 containing the inline path, including any later using tagged dispatch.
 
 On ARM64 product builds, `guest_interpreter=1` also enables V3 and V5 selection
 at each interpreted native call, including `-Xint`. Only exact entries of
-the currently registered table qualify. The SDK must allocate slots only
-for methods with no stack arguments and mark all floating-point arguments
-or results in the slot's low bit. Tagged slots use dispatch. Other slots
-pass all integer argument registers through the SDK's reference conversion.
+the currently registered table qualify. The SDK must set the slot's low bit
+for any stack arguments or floating-point arguments or results. Tagged
+slots use dispatch. Other slots pass all integer argument registers to
+the SDK, which converts references when token mode is active.
 V1 and V2 keep the original interpreter call path. The wrapper counters
 exclude interpreted calls.
 
@@ -219,8 +237,8 @@ The callback takes `(JNIEnv *env, uintptr_t low, uintptr_t high,
 JNIEnv *private_env, size_t slots)` and returns zero or a positive errno.
 Register from the owning Host thread before exposing its environment.
 The interval is [low, high), disjoint from the Host stack and 16-byte
-aligned. The private environment and its 235-slot table including the
-four reserved entries must remain live until the last callback drains.
+aligned. The private environment and its version-specific table including
+the four reserved entries must remain live until the last callback drains.
 Unregister with `(env, 0, 0, NULL, 0)` before releasing that state.
 Each JavaThread owns its routing state. Terminated threads need no lookup
 or cross-thread cleanup by the VM.
@@ -255,25 +273,34 @@ copies. Use the live Host JNI table for Get and Release, including CheckJNI
 and any JVMTI interceptors. Disable the SDK's own pool on this route.
 Older SDKs can keep their existing registration.
 
-HotSpot shares 16 small buffers of 1 KiB each and up to eight large buffers
-of 1–8 MiB each, capped at 32 MiB for large buffers. Other sizes and pool
+HotSpot shares 16 small buffers of 1 KiB each, 16 medium buffers for
+copies over 1 KiB through 16 KiB and up to eight large buffers of 1–8 MiB
+each. Large buffers share a 32 MiB budget. Other sizes and pool
 misses use normal allocation. A caller with a valid array reference can
 release a copy on another attached thread, even after route withdrawal.
-`JNI_COMMIT` copies back and keeps the buffer until a final release.
+For Elements copies, `JNI_COMMIT` copies back and keeps the buffer until
+a final release with mode 0 or `JNI_ABORT`. This also applies to the
+Java 8 CheckJNI guard buffer. A direct Critical access still ends on
+release and needs no second release.
 `EBUSY` leaves the pool active. Successful Stop permanently closes it,
 frees idle large buffers and defers freeing outstanding ones until return.
-Small storage stays mapped with libjvm. A second Start after successful
+Small and medium storage stays mapped with libjvm. A second Start after successful
 Stop returns `EALREADY`.
 
-Run `python3 tests/jni_array_cache.py /path/to/jdk21.tar.gz` with the
-OpenJDK source archive for host sanitizer tests. Add `--arm64` to run the
+Run `python3 tests/jni_array_cache.py --major 8 /path/to/jdk8.tar.gz` with
+the matching OpenJDK source archive for host sanitizer tests. Substitute
+17, 21 or 25 for the other runtimes. Add `--arm64` to run the
 same cases with a cross compiler and QEMU.
 
-Java 21 builds produce a matching `.guest.json` next to the archive.
+All four builds produce a matching `.guest.json` next to the archive.
+Run `python3 tests/guest_profile.py 17 arm64 dist` to verify the profile
+against the packaged files. Substitute the target major and architecture.
 It records the ABI, loader version, interface family and SHA-256 digests
-of libjava, libjvm and lib/modules. ARM64 includes `guest_runtime=1`,
+of libjava, libjvm and `lib/rt.jar` (Java 8) or `lib/modules` (later releases). ARM64 includes `guest_runtime=1`,
 `guest_hotspot_loader=1`, `guest_inline=1`, `guest_interpreter=1`, `guest_stubs=1`,
-`guest_env_router=1`, `guest_tls=1`, `guest_owner=1` for the daemon lifecycle
+`guest_inline_v5=1`, `guest_env_router=1`, `guest_peer_router=1`,
+`guest_slot_router=1`, `guest_array_cache=1`, `guest_process_init=1`,
+`guest_tls=1`, `guest_owner=1` for the daemon lifecycle
 owner, `guest_detach=1` for SDK detach negotiation and `guest_exit=1` for
 opt-in shutdown. These describe the JRE's capabilities.
 The selected SDK determines whether fast stubs and TLS caching are active.
