@@ -1,10 +1,10 @@
 # BambooJDK
 
-Android ARM64 and x86_64 runtimes for BambooLauncher, targeting Android 10 (API 29) and later. BambooJDK builds HotSpot, libjava and native tools against the Android port of the matching OpenJDK sources. It packages them with the class libraries and resources from the pinned AngelAuraMC runtime. The build verifies the inputs by SHA-256 and checks the JNI exports of the rebuilt networking library. [Pinned sources and runtime archives](runtimes.json) · [AngelAuraMC Android port](https://github.com/AngelAuraMC/angelauramc-openjdk-build)
+Android ARM64 runtimes for BambooLauncher, targeting Android 10 (API 29) and later. BambooJDK builds HotSpot, libjava and native tools against the Android port of the matching OpenJDK sources. It packages them with the class libraries and resources from the pinned AngelAuraMC runtime. The build verifies the inputs by SHA-256 and checks the JNI exports of the rebuilt networking library. [Pinned sources and runtime archives](runtimes.json) · [AngelAuraMC Android port](https://github.com/AngelAuraMC/angelauramc-openjdk-build)
 
 | Java | Runtime baseline |
 | --- | --- |
-| 8 | ARM64 1.8.0_482, x86_64 1.8.0_492 |
+| 8 | 1.8.0_482 |
 | 17 | 17.0.19 |
 | 21 | 21.0.1 |
 | 25 | 25.0.5 |
@@ -316,14 +316,14 @@ Use x86-64 Linux, Python 3.12+, bash, curl, git, GNU make and patch, autoconf, c
 Set `JAVA_HOME` to a host JDK 25 for tooling, `BOOT_JDK` to a host JDK matching the runtime major, and `ANDROID_NDK_HOME` to Android NDK 27.3.13750724. All four runtime versions use its Clang toolchain. `JOBS` controls parallel make jobs and defaults to 4.
 
 ```sh
-BOOT_JDK=/path/to/host-jdk21 python3 tools/build.py 21 --arch x86_64
+BOOT_JDK=/path/to/host-jdk21 python3 tools/build.py 21
 ```
 
-The example produces `dist/jre21-android-x86_64.tar.xz`. Omit `--arch` for ARM64. Substitute 8, 17 or 25 for the other runtimes. Both architectures default to 16 KiB-compatible ELF alignment. The build prints the SHA-256 and GitHub Actions uploads each archive with its checksum. A BambooLauncher build that pins AAMC downloads must select the matching BambooJDK archive and update its runtime verification hashes to use these changes.
+The example produces `dist/jre21-android-arm64.tar.xz`. Substitute 8, 17 or 25 for the other runtimes. All four runtimes default to 16 KiB-compatible ELF alignment. The build prints the SHA-256 and GitHub Actions uploads each archive with its checksum. A BambooLauncher build that pins AAMC downloads must select the matching BambooJDK archive and update its runtime verification hashes to use these changes.
 
 ## Device test
 
-Install a debuggable BambooLauncher containing its Java processor for the target architecture. Set `JAVA_HOME` and `ANDROID_NDK_HOME` as for the build and connect a device with ADB. Pass `--arch x86_64` for an x86_64 device.
+Install a debuggable BambooLauncher containing its Java processor for the target architecture. Set `JAVA_HOME` and `ANDROID_NDK_HOME` as for the build and connect a device with ADB.
 
 ```sh
 python3 tests/device.py --serial "$ANDROID_SERIAL"

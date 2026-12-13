@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--serial", required=True)
-    p.add_argument("--arch", choices=("arm64", "x86_64"), default="arm64")
+    p.add_argument("--arch", choices=("arm64",), default="arm64")
     p.add_argument("--host-ip", help="link-local IPv6 address on the test host (without a zone)")
     p.add_argument("--host-interface")
     p.add_argument("--phone-interface", default="wlan0")
@@ -63,8 +63,7 @@ def main():
         zone = read([*adb, "getprop persist.sys.timezone"])
         locale = read([*adb, "getprop persist.sys.locale"]) or read([*adb, "getprop ro.product.locale"])
         clock = Path(tmp) / "libcheckclock.so"
-        target = "aarch64" if args.arch == "arm64" else "x86_64"
-        compiler = Path(os.environ["ANDROID_NDK_HOME"]) / f"toolchains/llvm/prebuilt/linux-x86_64/bin/{target}-linux-android29-clang"
+        compiler = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
         subprocess.run([compiler, "-shared", "-fPIC", "-Wl,-z,max-page-size=16384", ROOT/"tests/clock.c", "-o", clock], check=True)
         java = Path(os.environ["JAVA_HOME"]) / "bin"
         classes = Path(tmp) / "classes"
@@ -166,8 +165,7 @@ def main():
                             "directory read error propagated" not in result):
                         raise RuntimeError("Directory error probe did not complete: "+result)
                     print(result, flush=True)
-                    java_arch = "aarch64" if args.arch == "arm64" else "amd64"
-                    jli_dir = home+"/lib/"+java_arch
+                    jli_dir = home+"/lib/aarch64"
                     launcher_ld = ":".join((jli_dir+"/jli", jli_dir, jli_dir+"/server", libs))
                     launcher = ["/system/bin/linker64", home+"/bin/java"]
                     version = read(app("env", "LD_LIBRARY_PATH="+launcher_ld,

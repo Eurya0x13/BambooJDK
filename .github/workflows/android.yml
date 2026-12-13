@@ -11,12 +11,6 @@ jobs:
       fail-fast: false
       matrix:
         java: [8, 17, 21, 25]
-        arch: [aarch64, x86_64]
-        include:
-          - arch: aarch64
-            archive_arch: arm64
-          - arch: x86_64
-            archive_arch: x86_64
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -43,21 +37,18 @@ jobs:
       - name: Build runtime and record checksum
         env:
           MAJOR: ${{ matrix.java }}
-          ARCH: ${{ matrix.arch }}
         run: |
-          python3 tools/build.py "$MAJOR" --arch "$ARCH"
-          if [[ "$ARCH" == aarch64 ]]; then ARCH=arm64; fi
-          python3 tests/guest_profile.py "$MAJOR" "$ARCH" dist
+          python3 tools/build.py "$MAJOR"
+          python3 tests/guest_profile.py "$MAJOR" arm64 dist
           cd dist
-          sha256sum "jre$MAJOR-android-$ARCH.tar.xz" > SHA256SUMS
-          sha256sum "jre$MAJOR-android-$ARCH.guest.json" >> SHA256SUMS
+          sha256sum "jre$MAJOR-android-arm64.tar.xz" > SHA256SUMS
+          sha256sum "jre$MAJOR-android-arm64.guest.json" >> SHA256SUMS
       - name: Check Guest JNI array ownership and loader shutdown
-        if: matrix.arch == 'aarch64'
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/jni_array_cache.py --major "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - name: Check AArch64 logical immediate encoding
-        if: matrix.java == 8 && matrix.arch == 'aarch64'
+        if: matrix.java == 8
         run: |
           source_dir="$RUNNER_TEMP/immediate-source"
           mkdir -p "$source_dir"
@@ -71,48 +62,46 @@ jobs:
             -I "$source_dir/hotspot/src/cpu/aarch64/vm" tests/ImmediateCheck.cpp -o "$RUNNER_TEMP/immediate-check"
           "$RUNNER_TEMP/immediate-check"
       - name: Check JPEG Huffman sign extension
-        if: matrix.arch == 'aarch64'
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/jpeg_huffman.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - name: Check Java 8 GSS pointer format
-        if: matrix.java == 8 && matrix.arch == 'aarch64'
+        if: matrix.java == 8
         run: python3 tests/gss_format.py .build/cache/jdk8.tar.gz
       - name: Check Java 8 time-zone directory scan
-        if: matrix.java == 8 && matrix.arch == 'aarch64'
+        if: matrix.java == 8
         run: python3 tests/timezone_directory.py .build/cache/jdk8.tar.gz
       - name: Check Java 17 compile threshold scaling
-        if: matrix.java == 17 && matrix.arch == 'aarch64'
+        if: matrix.java == 17
         run: python3 tests/compile_threshold.py .build/cache/jdk17.tar.gz
       - name: Check Java 17 Android IPv6 socket probe
-        if: matrix.java == 17 && matrix.arch == 'aarch64'
+        if: matrix.java == 17
         run: python3 tests/ipv6_probe.py .build/cache/jdk17.tar.gz
       - name: Check ARM64 stop diagnostics
-        if: (matrix.java == 17 || matrix.java == 21) && matrix.arch == 'aarch64'
+        if: (matrix.java == 17 || matrix.java == 21)
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/stop_report.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - name: Check Android error-command subprocess
-        if: matrix.arch == 'aarch64'
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/fork_exec.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - name: Check Java 8 font table cache ownership
-        if: matrix.java == 8 && matrix.arch == 'aarch64'
+        if: matrix.java == 8
         run: python3 tests/font_table_cache.py .build/cache/jdk8.tar.gz
       - name: Check management process stat parsing
-        if: matrix.java != 8 && matrix.arch == 'aarch64'
+        if: matrix.java != 8
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/proc_stat.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - name: Check Android HotSpot network enumeration
-        if: matrix.java != 8 && matrix.arch == 'aarch64'
+        if: matrix.java != 8
         env:
           MAJOR: ${{ matrix.java }}
         run: python3 tests/ifaddrs.py "$MAJOR" ".build/cache/jdk$MAJOR.tar.gz"
       - uses: actions/upload-artifact@v7
         with:
-          name: jre${{ matrix.java }}-android-${{ matrix.archive_arch }}
+          name: jre${{ matrix.java }}-android-arm64
           path: dist/
           if-no-files-found: error
           compression-level: 0
@@ -127,19 +116,17 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: jre*-android-*
+          pattern: jre*-android-arm64
           path: artifacts
       - name: Verify and collect runtime archives
         run: |
           set -euo pipefail
           mkdir release
           for major in 8 17 21 25; do
-            for arch in arm64 x86_64; do
-              name="jre${major}-android-${arch}"
-              (cd "artifacts/$name" && sha256sum -c SHA256SUMS)
-              cp "artifacts/$name/$name.tar.xz" release/
-              cp "artifacts/$name/$name.guest.json" release/
-            done
+            name="jre${major}-android-arm64"
+            (cd "artifacts/$name" && sha256sum -c SHA256SUMS)
+            cp "artifacts/$name/$name.tar.xz" release/
+            cp "artifacts/$name/$name.guest.json" release/
           done
           (cd release && sha256sum jre*-android-*.tar.xz jre*-android-*.guest.json > SHA256SUMS)
       - name: Publish release

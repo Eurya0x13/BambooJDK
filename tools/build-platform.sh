@@ -5,7 +5,10 @@ major=$1
 work=$2
 source_archive=$3
 freetype_archive=$4
-arch=${5:-aarch64}
+if [[ ${5:-aarch64} != aarch64 ]]; then
+    echo "Only Android ARM64 is supported" >&2
+    exit 2
+fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
 src="$work/openjdk"
 tc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
@@ -40,24 +43,24 @@ for header in X11 fontconfig cups alsa; do
 done
 for lib in pthread rt thread_db; do "$tc/bin/llvm-ar" crs "$work/link/lib$lib.a"; done
 
-cc="$tc/bin/$arch-linux-android29-clang"
+cc="$tc/bin/aarch64-linux-android29-clang"
 page_flags="-Wl,-z,max-page-size=16384"
 (
     cd "$work/freetype"
     CC="$cc" AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" LDFLAGS="$page_flags" \
-        ./configure --host="$arch-linux-android" --prefix="$work/ft" --disable-static \
+        ./configure --host="aarch64-linux-android" --prefix="$work/ft" --disable-static \
         --without-zlib --without-bzip2 --without-png --without-harfbuzz
     # FreeType uses long long; C99 makes that type standard on Clang.
     make -j"$jobs" ANSIFLAGS='-pedantic -std=c99'
     make ANSIFLAGS='-pedantic -std=c99' install
 )
 cd "$src"
-common=(--openjdk-target="$arch-linux-android" --with-boot-jdk="$boot" --with-conf-name=bamboo
+common=(--openjdk-target="aarch64-linux-android" --with-boot-jdk="$boot" --with-conf-name=bamboo
     --with-jvm-variants=server --with-fontconfig-include="$work/include" --with-cups-include="$work/include"
     --with-alsa-include="$work/include" --with-freetype-include="$work/ft/include/freetype2"
     --with-freetype-lib="$work/ft/lib" --x-includes="$work/include" --x-libraries=/usr/lib)
 if [[ $major == 8 ]]; then
-    if [[ $arch == aarch64 ]]; then cp "$repo/src/android_aarch64.hpp" hotspot/src/cpu/aarch64/vm/; fi
+    cp "$repo/src/android_aarch64.hpp" hotspot/src/cpu/aarch64/vm/
     cp "$repo/src/android_locale.h" jdk/src/solaris/native/java/lang/
     cp "$repo/src/sun/net/dns/AndroidDns.java" jdk/src/share/classes/sun/net/dns/
     cp "$repo/src/sun/font/AndroidFontFallback.java" jdk/src/share/classes/sun/font/
@@ -65,17 +68,17 @@ if [[ $major == 8 ]]; then
     bash configure "${common[@]}" --with-toolchain-type=clang --with-sysroot="$tc/sysroot" \
         --with-extra-cflags="$flags" --with-extra-cxxflags="$flags -std=gnu++11" \
         --with-extra-ldflags="-L$work/link $page_flags -Wl,--undefined-version -static-libstdc++" \
-        --disable-debug-symbols CC="$cc" CXX="$tc/bin/$arch-linux-android29-clang++" \
+        --disable-debug-symbols CC="$cc" CXX="$tc/bin/aarch64-linux-android29-clang++" \
         AR="$tc/bin/llvm-ar" NM="$tc/bin/llvm-nm" STRIP="$tc/bin/llvm-strip" \
         OBJCOPY="$tc/bin/llvm-objcopy" OBJDUMP="$tc/bin/llvm-objdump" \
         READELF="$tc/bin/llvm-readelf" BUILD_CC=clang BUILD_CXX=clang++
     # The Android runtime baseline does not ship the Linux serviceability agent.
     # These generators run on the required Java 8 bootstrap JDK.
     make CONF=bamboo JOBS="$jobs" LIBCXX= BUILDLIBSAPROC= \
-        ADD_SA_BINARIES/x86= ADD_SA_BINARIES/aarch64= \
+        ADD_SA_BINARIES/aarch64= \
         BOOT_SOURCE_LANGUAGE_VERSION=8 BOOT_TARGET_CLASS_VERSION=8 jdk
 else
-    if [[ $arch == aarch64 ]]; then cp "$repo/src/android_aarch64.hpp" src/hotspot/cpu/aarch64/; fi
+    cp "$repo/src/android_aarch64.hpp" src/hotspot/cpu/aarch64/
     cp "$repo/src/android_locale.h" src/java.base/unix/native/libjava/
     cp "$repo/src/sun/net/dns/AndroidDns.java" src/java.base/share/classes/sun/net/dns/
     cp "$repo/src/sun/font/AndroidFontFallback.java" src/java.desktop/share/classes/sun/font/
@@ -84,7 +87,7 @@ else
         --with-toolchain-type=clang --with-sysroot="$tc/sysroot" --with-native-debug-symbols=none \
         --with-jvm-features=-dtrace,-zero,-vm-structs,-epsilongc --with-extra-cflags="$flags" \
         --with-extra-cxxflags="$flags" --with-extra-ldflags="-L$work/link $page_flags -Wl,--undefined-version" \
-        CC="$cc" CXX="$tc/bin/$arch-linux-android29-clang++" AR="$tc/bin/llvm-ar" \
+        CC="$cc" CXX="$tc/bin/aarch64-linux-android29-clang++" AR="$tc/bin/llvm-ar" \
         NM="$tc/bin/llvm-nm" STRIP="$tc/bin/llvm-strip" OBJCOPY="$tc/bin/llvm-objcopy" \
         OBJDUMP="$tc/bin/llvm-objdump" READELF="$tc/bin/llvm-readelf" BUILD_CC=clang BUILD_CXX=clang++
     # These modules provide the native libraries in the pinned runtime images.
