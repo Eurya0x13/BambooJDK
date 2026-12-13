@@ -75,15 +75,46 @@ def symbols(nm, path):
             if line.split()[1] not in ("A", "a")}
 
 
-def guest_profile(arch, replacements, ndk):
-    """Describe the exact Java 21 images for an embedder's integration tests."""
+# Match the NativeLibrary.load signature in the pinned update, including
+# the three-boolean backport in 17u.
+GUEST_FAMILY = {"8": 1, "17": 5, "21": 6, "25": 6}
+
+
+def verify_guest_router(major, libjvm, nm):
+    """Verify the linked ARM64 implementation before stripping local symbols."""
+    slots = {"8": 233, "17": 234, "21": 235, "25": 236}[major]
+    result = command(nm, "--defined-only", "--format=posix", "-S", "-C", libjvm,
+                     capture_output=True, text=True)
+    tables = {}
+    for line in result.stdout.splitlines():
+        name, _, address, size = line.rsplit(None, 3)
+        if name in ("jni_NativeInterface", "checked_jni_NativeInterface",
+                    "bamboo_env_first", "bamboo_env_limit"):
+            tables[name] = int(address, 16), int(size, 16)
+    for name in ("jni_NativeInterface", "checked_jni_NativeInterface"):
+        if tables.get(name, (0, 0))[1] != slots * 8:
+            raise ValueError(f"{libjvm} expected {slots} pointers in {name}")
+    # Four reserved entries have no stub. Each callable slot gets BTI, MOV and B.
+    if ("bamboo_env_first" not in tables or "bamboo_env_limit" not in tables or
+            tables["bamboo_env_limit"][0] - tables["bamboo_env_first"][0] != (slots - 4) * 12):
+        raise ValueError(f"{libjvm} JNI router and function table disagree")
+    for entry in ("bamboo_select_interpreter_target", "bamboo_emit_interpreter_entry",
+                  "bamboo_start_array_cache", "bamboo_stop_array_cache"):
+        if not any(line.startswith(entry + "(") for line in result.stdout.splitlines()):
+            raise ValueError(f"{libjvm} missing {entry}")
+
+
+def guest_profile(major, arch, replacements, ndk):
+    """Describe the exact runtime images for an embedder's integration tests."""
     nm = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
     profile = {"abi": "arm64-v8a" if arch == "aarch64" else arch,
-               "major": 21, "family": 6, "guest_loader": 1}
+               "major": int(major), "family": GUEST_FAMILY[major], "guest_loader": 1}
+    java_arch = "amd64" if arch == "x86_64" else arch
+    lib = f"lib/{java_arch}" if major == "8" else "lib"
     for key, rel, symbol in (
-            ("libjava", "lib/libjava.so", "BambooJDK_ExchangeGuestLoaderV1"),
-            ("libjvm", "lib/server/libjvm.so", "JVM_BambooNativeSignature"),
-            ("classes", "lib/modules", None)):
+            ("libjava", f"{lib}/libjava.so", "BambooJDK_ExchangeGuestLoaderV1"),
+            ("libjvm", f"{lib}/server/libjvm.so", "JVM_BambooNativeSignature"),
+            ("classes", "lib/rt.jar" if major == "8" else "lib/modules", None)):
         file = replacements[Path(rel)]
         if symbol:
             required = {symbol}
@@ -105,7 +136,10 @@ def guest_profile(arch, replacements, ndk):
                 for capability, marker in (
                     ("guest_inline_v5", b"gw_jni_get_guest_stubs_v5\0"),
                     ("guest_peer_router", b"gw_jni_set_peer_router_v1\0"),
-                    ("guest_process_init", b"java/lang/ProcessImpl\0"),
+                    ("guest_slot_router", b"gw_jni_set_slot_router_v1\0"),
+                    ("guest_array_cache", b"gw_jni_set_array_router_v1\0"),
+                    ("guest_process_init", b"java/lang/UNIXProcess\0" if major == "8"
+                     else b"java/lang/ProcessImpl\0"),
                 ):
                     if marker not in image:
                         raise ValueError(f"{rel} missing {capability}")
@@ -122,7 +156,8 @@ def guest_profile(arch, replacements, ndk):
                 required.add("JVM_BambooGuestInlineCountV1")
                 profile["guest_inline"] = 1
                 profile["guest_interpreter"] = 1
-                required.update({"JVM_BambooChangeEnvRouterV1", "JVM_BambooChangePeerRouterV1"})
+                required.update({"JVM_BambooChangeEnvRouterV1", "JVM_BambooChangePeerRouterV1",
+                                 "JVM_BambooChangeSlotRouterV1", "JVM_BambooChangeArrayRouterV1"})
                 profile["guest_env_router"] = 1
                 profile["guest_stubs"] = 1
                 profile["guest_detach"] = 1
@@ -280,6 +315,8 @@ def native_members(major, arch, base, jdk, freetype, net, net_path, work, strip,
         candidate = freetype if original.name == "libfreetype.so" else jdk / rel
         if not candidate.is_file():
             raise ValueError(f"Missing rebuilt runtime member: {rel}")
+        if arch == "aarch64" and original.name == "libjvm.so":
+            verify_guest_router(major, candidate, strip.with_name("llvm-nm"))
         dest = work / "native" / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         command(strip, "--strip-unneeded", "-o", dest, candidate)
@@ -394,8 +431,7 @@ def main():
         replacements = native_members(v, arch, work / "base", jdk, work / "ft/lib/libfreetype.so", so, rel, work, strip, ndk)
         class_path, image = class_library(v, work, jdk, java)
         replacements[class_path] = image
-        if v == "21":
-            profile = guest_profile(arch, replacements, ndk)
+        profile = guest_profile(v, arch, replacements, ndk)
         dns = build_dns_library(work, ndk, arch)
         additions = {rel.parent / dns.name: dns, Path("FREETYPE-LICENSE.txt"): work / "freetype/docs/FTL.TXT"}
         if v == "8":
@@ -409,10 +445,9 @@ def main():
         package(runtime, replacements, result, additions)
         print(digest(result), result.name, flush=True)
         os.replace(result, out / result.name)
-        if v == "21":
-            metadata = work / f"jre21-android-{archive_arch}.guest.json"
-            metadata.write_text(json.dumps(profile, indent=2) + "\n")
-            os.replace(metadata, out / metadata.name)
+        metadata = work / f"jre{v}-android-{archive_arch}.guest.json"
+        metadata.write_text(json.dumps(profile, indent=2) + "\n")
+        os.replace(metadata, out / metadata.name)
 
 
 if __name__ == "__main__":
