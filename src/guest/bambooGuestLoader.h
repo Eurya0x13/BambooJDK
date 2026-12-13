@@ -34,17 +34,6 @@ struct gw_loader_api_v1 {
 extern "C" {
 #endif
 
-// Optional glibc-worker integration. The embedder owns this immutable
-// table and must quiesce native loading before installation and removal.
-typedef struct {
-    jint version;
-    jint size;
-    jint (*load)(JNIEnv *, jobject, jstring, jboolean);
-    jint (*owns)(jlong);
-    jlong (*find)(JNIEnv *, jlong, jstring, jstring);
-    void (*unload)(JNIEnv *, jlong);
-} BambooGuestLoader;
-
 struct gw_host_runtime_config;
 typedef struct {
     const struct gw_loader_api_v1 *api;
@@ -56,10 +45,8 @@ typedef struct {
     void (*failure)(JNIEnv *, const char *);
 } BambooGuestRuntime;
 
-enum { BAMBOO_EMPTY, BAMBOO_LEGACY, BAMBOO_DIRECT };
+enum { BAMBOO_EMPTY = 0, BAMBOO_DIRECT = 2 };
 JNIEXPORT jint JNICALL JVM_BambooGuestLoaderStateV1(void);
-JNIEXPORT jint JNICALL JVM_BambooExchangeGuestLoaderV1(
-    const BambooGuestLoader *expected, const BambooGuestLoader *next);
 JNIEXPORT jint JNICALL JVM_BambooStartLoaderV1(
     JNIEnv *, const BambooGuestRuntime *, const struct gw_host_runtime_config *);
 JNIEXPORT jint JNICALL JVM_BambooStopLoaderV1(void);

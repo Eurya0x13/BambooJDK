@@ -105,68 +105,43 @@ def verify_guest_router(major, libjvm, nm):
 
 
 def guest_profile(major, replacements, ndk):
-    """Describe the exact runtime images for an embedder's integration tests."""
+    """Describe only complete, matched ARM64 carrier runtimes."""
     nm = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-    profile = {"abi": "arm64-v8a",
-               "major": int(major), "family": GUEST_FAMILY[major], "guest_loader": 1}
-    lib = "lib/aarch64" if major == "8" else "lib"
-    for key, rel, symbol in (
-            ("libjava", f"{lib}/libjava.so", "BambooJDK_ExchangeGuestLoaderV1"),
-            ("libjvm", f"{lib}/server/libjvm.so", "JVM_BambooNativeSignature"),
-            ("classes", "lib/rt.jar" if major == "8" else "lib/modules", None)):
-        file = replacements[Path(rel)]
-        if symbol:
-            required = {symbol}
-            if key == "libjava":
-                required.update({"BambooJDK_StartGuestV1", "BambooJDK_StopGuestV1",
-                                 "BambooJDK_ArmGuestExitV1"})
-                image = file.read_bytes()
-                if b"gw_jni_get_guest_stubs_v2\0" not in image:
-                    raise ValueError(f"{rel} missing Guest TLS negotiation")
-                if b"BambooGuestOwner\0" not in image:
-                    raise ValueError(f"{rel} missing Guest lifecycle owner")
-                if b"gw_host_runtime_detach_v1\0" not in image:
-                    raise ValueError(f"{rel} missing Guest detach negotiation")
-                profile["guest_runtime"] = 1
-                if b"gw_jni_get_guest_stubs_v3\0" not in image:
-                    raise ValueError(f"{rel} missing Guest inline negotiation")
-                if b"gw_jni_set_env_router_v1\0" not in image:
-                    raise ValueError(f"{rel} missing Guest JNIEnv negotiation")
-                for capability, marker in (
-                    ("guest_inline_v5", b"gw_jni_get_guest_stubs_v5\0"),
-                    ("guest_peer_router", b"gw_jni_set_peer_router_v1\0"),
-                    ("guest_slot_router", b"gw_jni_set_slot_router_v1\0"),
-                    ("guest_array_cache", b"gw_jni_set_array_router_v1\0"),
-                    ("guest_process_init", b"java/lang/UNIXProcess\0" if major == "8"
-                     else b"java/lang/ProcessImpl\0"),
-                ):
-                    if marker not in image:
-                        raise ValueError(f"{rel} missing {capability}")
-                    profile[capability] = 1
-                profile["guest_tls"] = 1
-                profile["guest_owner"] = 1
-            if key == "libjvm":
-                required.update({"JVM_BambooExchangeGuestStubsV1", "JVM_BambooGuestWrapperCountV1",
-                                 "JVM_BambooSetGuestDetachV1", "JVM_BambooSetGuestExitV1",
-                                 "JVM_BambooStartLoaderV1", "JVM_BambooStopLoaderV1",
-                                 "JVM_BambooGuestLoaderStateV1", "JVM_BambooExchangeGuestLoaderV1",
-                                 "JVM_BambooLoadGuestV1", "JVM_BambooFindGuestV1",
-                                 "JVM_BambooUnloadGuestV1"})
-                required.add("JVM_BambooGuestInlineCountV1")
-                profile["guest_inline"] = 1
-                profile["guest_interpreter"] = 1
-                required.update({"JVM_BambooChangeEnvRouterV1", "JVM_BambooChangePeerRouterV1",
-                                 "JVM_BambooChangeSlotRouterV1", "JVM_BambooChangeArrayRouterV1"})
-                profile["guest_env_router"] = 1
-                profile["guest_stubs"] = 1
-                profile["guest_detach"] = 1
-                profile["guest_exit"] = 1
-                profile["guest_hotspot_loader"] = 1
-            missing = required - {s.split("@")[0] for s in symbols(nm, file)}
-            if missing:
-                raise ValueError(f"{rel} missing exports {sorted(missing)}")
-        profile[key] = digest(file)
-    return profile
+    lib = Path("lib/aarch64" if major == "8" else "lib")
+    java = replacements[lib / "libjava.so"]
+    jvm = replacements[lib / "server/libjvm.so"]
+    classes = replacements[Path("lib/rt.jar" if major == "8" else "lib/modules")]
+    image = java.read_bytes()
+    for name in ("gw_loader_query", "gw_host_runtime_start", "gw_host_runtime_shutdown",
+                 "gw_host_runtime_detach_v1", "gw_jni_get_guest_stubs_v5",
+                 "gw_jni_set_carrier_router_v1", "BambooGuestOwner",
+                 "java/lang/UNIXProcess" if major == "8" else "java/lang/ProcessImpl"):
+        if name.encode() + b"\0" not in image:
+            raise ValueError(f"{java} missing {name}")
+    required = {
+        java: {"BambooJDK_StartGuestV1", "BambooJDK_StopGuestV1", "BambooJDK_ArmGuestExitV1"},
+        jvm: {"JVM_BambooNativeSignature", "JVM_BambooExchangeGuestStubsV1",
+              "JVM_BambooGuestWrapperCountV1", "JVM_BambooGuestInlineCountV1",
+              "JVM_BambooSetGuestDetachV1", "JVM_BambooSetGuestExitV1",
+              "JVM_BambooStartLoaderV1", "JVM_BambooStopLoaderV1",
+              "JVM_BambooGuestLoaderStateV1", "JVM_BambooLoadGuestV1",
+              "JVM_BambooFindGuestV1", "JVM_BambooUnloadGuestV1",
+              "JVM_BambooChangePeerRouterV1", "JVM_BambooChangeSlotRouterV1",
+              "JVM_BambooChangeArrayRouterV1"},
+    }
+    for path, exports in required.items():
+        missing = exports - {s.split("@")[0] for s in symbols(nm, path)}
+        if missing:
+            raise ValueError(f"{path} missing exports {sorted(missing)}")
+    return {
+        "abi": "arm64-v8a", "major": int(major), "family": GUEST_FAMILY[major],
+        "guest_loader": 1, "guest_runtime": 1, "guest_hotspot_loader": 1,
+        "guest_carrier_router": 1, "guest_slot_router": 1, "guest_array_cache": 1,
+        "guest_peer_router": 1, "guest_stubs": 1, "guest_tls": 1,
+        "guest_inline": 1, "guest_inline_v5": 1, "guest_interpreter": 1,
+        "guest_owner": 1, "guest_process_init": 1, "guest_detach": 1, "guest_exit": 1,
+        "libjava": digest(java), "libjvm": digest(jvm), "classes": digest(classes),
+    }
 
 
 def build(major, work, source, runtime, ndk, java):

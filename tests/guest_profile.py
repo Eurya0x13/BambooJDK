@@ -16,7 +16,7 @@ def check(archive, major, arch):
     expected = {
         "guest_loader", "guest_runtime", "guest_hotspot_loader", "guest_stubs", "guest_tls",
         "guest_owner", "guest_detach", "guest_exit", "guest_process_init",
-        "guest_inline", "guest_inline_v5", "guest_interpreter", "guest_env_router",
+        "guest_inline", "guest_inline_v5", "guest_interpreter", "guest_carrier_router",
         "guest_slot_router", "guest_array_cache", "guest_peer_router",
     }
     enabled = {k for k, v in profile.items() if k.startswith("guest_") and v == 1}

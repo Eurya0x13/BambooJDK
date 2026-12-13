@@ -32,7 +32,7 @@ extern "C" {
 }
 
 // The SDK describes only slots that can accept x0 = active context and
-// x5 = arg5. An empty entry keeps the unmodified private JNI ABI.
+// x5 = arg5. An empty entry keeps the original JNIEnv and arguments.
 struct gw_jni_route_slot_v1 {
   const void* entry;
   uintptr_t arg5;
@@ -85,12 +85,12 @@ bamboo_env_limit:
 )");
 
 // A cached entry may be invoked on another registered carrier, on an
-// ordinary Host thread, a paired GNU thread or a private GNU environment.
+// paired GNU thread or ordinary Host thread.
 // Both routing tables use the very same entry addresses. Classify the
 // environment passed now, irrespective of where this pointer was cached.
 static_assert(__builtin_offsetof(JavaThread::BambooEnvRoute, owner_tp) ==
-              __builtin_offsetof(JavaThread::BambooEnvRoute, private_env) + sizeof(void*),
-              "load the private environment and owner as a pair");
+              __builtin_offsetof(JavaThread::BambooEnvRoute, guest_entries) + sizeof(void*),
+              "load the entry vector and owner as a pair");
 extern "C" __attribute__((used, naked, visibility("hidden")))
 void bamboo_route_jni() {
   asm volatile(R"(
@@ -98,12 +98,10 @@ void bamboo_route_jni() {
     ldar x17, [x0]
     adrp x9, bamboo_env_table
     add x9, x9, :lo12:bamboo_env_table
-    // Speculate only the address arithmetic. A cached entry can receive a
-    // standalone private env, so its JavaThread fields must never be read.
     add x11, x0, %[route_delta]
     cmp x17, x9
     b.ne 4f
-    ldp x14, x15, [x11, %[priv]]
+    ldp x14, x15, [x11, %[entries]]
     ldp x12, x13, [x11]
     mrs x10, tpidr_el0
     cmp x15, x10
@@ -118,25 +116,22 @@ void bamboo_route_jni() {
     // The table is immutable. The owner clears *active_context before
     // GNU TLS destructors and keeps the slot alive until unregistration.
     ldp x12, x17, [x11, %[direct]]
-    cbz x17, .Lbamboo_private
     ldr x12, [x12]
     add x17, x17, x16, lsl #1
     ldp x17, x9, [x17]
-    cbz x12, .Lbamboo_private
-    cbz x17, .Lbamboo_private
+    cbz x12, .Lbamboo_guest
+    cbz x17, .Lbamboo_guest
     // Delay both argument changes until after the last fallback branch.
     mov x0, x12
     mov x5, x9
     br x17
-.Lbamboo_private:
-    ldr x17, [x14]
+.Lbamboo_guest:
+    // The vector contains JNI ABI functions. Preserve the real env in x0,
+    // including for variadic calls and calls during carrier teardown.
+    mov x17, x14
 6:
-    // The registered Guest path falls through. Keep both acquire loads
-    // and fill one target-load latency slot with the final ABI adjustment.
-    cbz x17, 8f
     add x17, x17, x16
     ldar x17, [x17]
-    mov x0, x14
     cbz x17, 8f
     br x17
 3:
@@ -151,7 +146,7 @@ void bamboo_route_jni() {
     adrp x9, bamboo_host_table
     ldr x9, [x9, :lo12:bamboo_host_table]
     cmp x17, x9
-    b.ne 7f
+    b.ne 8f
 5:
     sub x10, x0, %[env]
     ldr x11, [x10, %[base]]
@@ -161,13 +156,11 @@ void bamboo_route_jni() {
     sub x11, x11, x12
     cmp sp, x11
     b.lo 8f
-7:
-    mov x14, x0
     b 6b
 10:
     // The helper and its GNU peer must each match their own TP AND stack.
     // Only the peer table interprets owner_tp as a pair of stable TPs.
-    ldp x14, x15, [x11, %[priv]]
+    ldp x14, x15, [x11, %[entries]]
     ldp x12, x13, [x11]
     mrs x10, tpidr_el0
     ldp x9, x15, [x15]
@@ -180,8 +173,7 @@ void bamboo_route_jni() {
     cmp sp, x13
     b.hs 8f
     cbz x14, 8f
-    ldr x17, [x14]
-    b 6b
+    b .Lbamboo_guest
 8:
     // A signal/foreign stack cannot safely enter the VM or throw. Return
     // JNI_ERR for status APIs, -1 for capacity, null/zero otherwise.
@@ -208,7 +200,7 @@ void bamboo_route_jni() {
     [env] "i"(in_bytes(JavaThread::jni_environment_offset())),
     [route_delta] "i"(in_bytes(JavaThread::bamboo_env_route_offset()) -
                       in_bytes(JavaThread::jni_environment_offset())),
-    [priv] "i"(__builtin_offsetof(JavaThread::BambooEnvRoute, private_env)),
+    [entries] "i"(__builtin_offsetof(JavaThread::BambooEnvRoute, guest_entries)),
     [base] "i"(in_bytes(Thread::stack_base_offset())),
     [size] "i"(in_bytes(Thread::stack_size_offset())),
     [throw_api] "i"(__builtin_offsetof(JNINativeInterface_, Throw)),
@@ -243,7 +235,7 @@ struct BambooPeerOwners {
 static __thread BambooPeerOwners bamboo_peer_owners;
 
 static int bamboo_change_route(JNIEnv* env, uintptr_t low, uintptr_t high,
-                               JNIEnv* private_env, size_t slots,
+                               const void* guest_entries, size_t slots,
                                bool paired, uintptr_t peer_tp,
                                void* const* active_context = nullptr,
                                const gw_jni_route_slot_v1* slot_table = nullptr,
@@ -254,7 +246,7 @@ static int bamboo_change_route(JNIEnv* env, uintptr_t low, uintptr_t high,
   if (jt->jni_environment() != env || (address)&current >= jt->stack_base() || (address)&current < jt->stack_base() - jt->stack_size()) return EPERM;
   JavaThread::BambooEnvRoute* route = jt->bamboo_env_route();
   JNINativeInterface_* table = paired ? &bamboo_peer_table : &bamboo_env_table;
-  if (low == 0 && high == 0 && private_env == nullptr && slots == 0 && peer_tp == 0) {
+  if (low == 0 && high == 0 && guest_entries == nullptr && slots == 0 && peer_tp == 0) {
     if (env->functions != table) return ENOENT;
     __atomic_store_n(&env->functions, bamboo_host_table, __ATOMIC_RELEASE);
     *route = {};
@@ -266,51 +258,47 @@ static int bamboo_change_route(JNIEnv* env, uintptr_t low, uintptr_t high,
   if (paired && (peer_tp == 0 || peer_tp == owner)) return EINVAL;
   if (low == 0 || low >= high || ((low | high) & 15) != 0 ||
       (low < (uintptr_t)jt->stack_base() && high > (uintptr_t)(jt->stack_base() - jt->stack_size())) ||
-      private_env == nullptr || private_env == env || slots != sizeof(JNINativeInterface_) / sizeof(void*) ||
-      private_env->functions == nullptr || private_env->functions == bamboo_host_table ||
-      private_env->functions == &bamboo_env_table || private_env->functions == &bamboo_peer_table ||
-      bamboo_contains_router(private_env->functions)) return EINVAL;
+      guest_entries == nullptr || guest_entries == env ||
+      slots != sizeof(JNINativeInterface_) / sizeof(void*) ||
+      ((uintptr_t)guest_entries & (sizeof(void*) - 1)) != 0 ||
+      guest_entries == bamboo_host_table || guest_entries == &bamboo_env_table ||
+      guest_entries == &bamboo_peer_table ||
+      bamboo_contains_router(static_cast<const JNINativeInterface_*>(guest_entries))) return EINVAL;
   if (paired) {
     bamboo_peer_owners = {owner, peer_tp};
     owner = (uintptr_t)&bamboo_peer_owners;
   }
-  *route = {low, high, private_env, owner, active_context, slot_table, vm_array_cache};
+  *route = {low, high, guest_entries, owner, active_context, slot_table, vm_array_cache};
   __atomic_store_n(&env->functions, table, __ATOMIC_RELEASE);
   return 0;
 }
 
-extern "C" JNIEXPORT int JNICALL
-JVM_BambooChangeEnvRouterV1(JNIEnv* env, uintptr_t low, uintptr_t high,
-                            JNIEnv* private_env, size_t slots) {
-  return bamboo_change_route(env, low, high, private_env, slots, false, 0);
-}
-
 static int bamboo_change_slot_route(JNIEnv* env, uintptr_t low, uintptr_t high,
-                            JNIEnv* private_env, size_t slots, void* const* active_context,
+                            const void* guest_entries, size_t slots, void* const* active_context,
                             const gw_jni_route_slot_v1* slot_table, bool cache) {
-  const bool remove = low == 0 && high == 0 && private_env == nullptr && slots == 0;
+  const bool remove = low == 0 && high == 0 && guest_entries == nullptr && slots == 0;
   if (remove ? (active_context != nullptr || slot_table != nullptr)
              : (active_context == nullptr || slot_table == nullptr)) return EINVAL;
-  return bamboo_change_route(env, low, high, private_env, slots, false, 0, active_context, slot_table, cache);
+  return bamboo_change_route(env, low, high, guest_entries, slots, false, 0, active_context, slot_table, cache);
 }
 
 extern "C" JNIEXPORT int JNICALL
 JVM_BambooChangeSlotRouterV1(JNIEnv* env, uintptr_t low, uintptr_t high,
-                            JNIEnv* private_env, size_t slots, void* const* active_context,
+                            const void* guest_entries, size_t slots, void* const* active_context,
                             const gw_jni_route_slot_v1* slot_table) {
-  return bamboo_change_slot_route(env, low, high, private_env, slots, active_context, slot_table, false);
+  return bamboo_change_slot_route(env, low, high, guest_entries, slots, active_context, slot_table, false);
 }
 
 extern "C" JNIEXPORT int JNICALL
 JVM_BambooChangeArrayRouterV1(JNIEnv* env, uintptr_t low, uintptr_t high,
-                            JNIEnv* private_env, size_t slots, void* const* active_context,
+                            const void* guest_entries, size_t slots, void* const* active_context,
                             const gw_jni_route_slot_v1* slot_table) {
-  return bamboo_change_slot_route(env, low, high, private_env, slots, active_context, slot_table, true);
+  return bamboo_change_slot_route(env, low, high, guest_entries, slots, active_context, slot_table, true);
 }
 
 extern "C" JNIEXPORT int JNICALL
 JVM_BambooChangePeerRouterV1(JNIEnv* env, uintptr_t low, uintptr_t high,
-                             JNIEnv* private_env, size_t slots, uintptr_t peer_tp) {
-  return bamboo_change_route(env, low, high, private_env, slots, true, peer_tp);
+                             const void* guest_entries, size_t slots, uintptr_t peer_tp) {
+  return bamboo_change_route(env, low, high, guest_entries, slots, true, peer_tp);
 }
 #endif

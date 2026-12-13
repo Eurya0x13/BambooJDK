@@ -1,13 +1,12 @@
 diff --git a/hotspot/make/linux/makefiles/mapfile-vers-debug b/hotspot/make/linux/makefiles/mapfile-vers-debug
 --- a/hotspot/make/linux/makefiles/mapfile-vers-debug
 +++ b/hotspot/make/linux/makefiles/mapfile-vers-debug
-@@ -90,6 +90,23 @@
+@@ -90,6 +90,21 @@
                  JVM_FindClassFromClassLoader;
                  JVM_FindClassFromBootLoader;
                  JVM_FindLibraryEntry;
 +                JVM_BambooNativeSignature;
 +                JVM_BambooGuestLoaderStateV1;
-+                JVM_BambooExchangeGuestLoaderV1;
 +                JVM_BambooStartLoaderV1;
 +                JVM_BambooStopLoaderV1;
 +                JVM_BambooLoadGuestV1;
@@ -16,7 +15,6 @@ diff --git a/hotspot/make/linux/makefiles/mapfile-vers-debug b/hotspot/make/linu
 +                JVM_BambooExchangeGuestStubsV1;
 +                JVM_BambooGuestWrapperCountV1;
 +                JVM_BambooGuestInlineCountV1;
-+                JVM_BambooChangeEnvRouterV1;
 +                JVM_BambooChangeSlotRouterV1;
 +                JVM_BambooChangeArrayRouterV1;
 +                JVM_BambooChangePeerRouterV1;
@@ -28,13 +26,12 @@ diff --git a/hotspot/make/linux/makefiles/mapfile-vers-debug b/hotspot/make/linu
 diff --git a/hotspot/make/linux/makefiles/mapfile-vers-product b/hotspot/make/linux/makefiles/mapfile-vers-product
 --- a/hotspot/make/linux/makefiles/mapfile-vers-product
 +++ b/hotspot/make/linux/makefiles/mapfile-vers-product
-@@ -90,6 +90,23 @@
+@@ -90,6 +90,21 @@
                  JVM_FindClassFromClassLoader;
                  JVM_FindClassFromBootLoader;
                  JVM_FindLibraryEntry;
 +                JVM_BambooNativeSignature;
 +                JVM_BambooGuestLoaderStateV1;
-+                JVM_BambooExchangeGuestLoaderV1;
 +                JVM_BambooStartLoaderV1;
 +                JVM_BambooStopLoaderV1;
 +                JVM_BambooLoadGuestV1;
@@ -43,7 +40,6 @@ diff --git a/hotspot/make/linux/makefiles/mapfile-vers-product b/hotspot/make/li
 +                JVM_BambooExchangeGuestStubsV1;
 +                JVM_BambooGuestWrapperCountV1;
 +                JVM_BambooGuestInlineCountV1;
-+                JVM_BambooChangeEnvRouterV1;
 +                JVM_BambooChangeSlotRouterV1;
 +                JVM_BambooChangeArrayRouterV1;
 +                JVM_BambooChangePeerRouterV1;
@@ -64,7 +60,7 @@ diff --git a/hotspot/src/cpu/aarch64/vm/sharedRuntime_aarch64.cpp b/hotspot/src/
  nmethod* SharedRuntime::generate_native_wrapper(MacroAssembler* masm,
                                                  methodHandle method,
                                                  int compile_id,
-@@ -1769,6 +1771,31 @@
+@@ -1769,6 +1771,29 @@
    __ lea(rscratch2, Address(rthread, JavaThread::thread_state_offset()));
    __ stlrw(rscratch1, rscratch2);
  
@@ -74,20 +70,18 @@ diff --git a/hotspot/src/cpu/aarch64/vm/sharedRuntime_aarch64.cpp b/hotspot/src/
 +  if (guest_slot != nullptr) {
 +    // rt_call uses rscratch1 (x8). Dispatch loads the current binding via x17.
 +    __ mov(r17, guest_slot);
-+    if (guest->version >= 2) {
-+      // Pass the address of this carrier's cache, never its current value.
-+      __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
-+    }
++    // Pass the address of this carrier's cache, never its current value.
++    __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
 +    native_func = (address)guest->dispatch;
 +  }
 +#endif
 +#if defined(__ANDROID__) && defined(PRODUCT)
 +  Label guest_call;
 +  int guest_args = 0;
-+  if (guest_slot != nullptr && (guest->version == 3 || guest->version == 5) &&
++  if (guest_slot != nullptr &&
 +      !method->is_synchronized() &&
 +      out_arg_slots == 0) {
-+    guest_args = bamboo_inline_args(out_sig_bt, total_c_args, ret_type, guest->version == 5);
++    guest_args = bamboo_inline_args(out_sig_bt, total_c_args, ret_type);
 +  }
 +  if (guest_args != 0) {
 +    __ bl(guest_call);
@@ -96,20 +90,20 @@ diff --git a/hotspot/src/cpu/aarch64/vm/sharedRuntime_aarch64.cpp b/hotspot/src/
    {
      int return_type = 0;
      switch (ret_type) {
-@@ -2137,6 +2164,12 @@
+@@ -2137,6 +2162,12 @@
    }
  
  
 +#if defined(__ANDROID__) && defined(PRODUCT)
 +  if (guest_args != 0) {
 +    __ bind(guest_call);
-+    bamboo_emit_inline(masm, (const BambooGuestStubsV3*)guest, guest_args);
++    bamboo_emit_inline(masm, guest, guest_args);
 +  }
 +#endif
    __ flush();
  
    nmethod *nm = nmethod::new_native_nmethod(method,
-@@ -2148,6 +2181,17 @@
+@@ -2148,6 +2179,17 @@
                                              (is_static ? in_ByteSize(klass_offset) : in_ByteSize(receiver_offset)),
                                              in_ByteSize(lock_slot_offset*VMRegImpl::stack_slot_size),
                                              oop_maps);
@@ -551,8 +545,8 @@ diff --git a/hotspot/src/share/vm/runtime/thread.hpp b/hotspot/src/share/vm/runt
 + private:
 +#if defined(__ANDROID__) && defined(AARCH64)
 +  // Keep the carrier cache last so existing offsets do not move. Only the
-+  // owning pthread may access these non-oop pointers. V2 uses tls alone.
-+  // V3 enter/leave save and restore guest_sp and domain for nested borrows.
++  // owning pthread may access these non-oop pointers.
++  // The VM saves and restores guest_sp and domain for nested borrows.
 +  struct {
 +    void* tls;
 +    void* guest_sp;
@@ -561,11 +555,11 @@ diff --git a/hotspot/src/share/vm/runtime/thread.hpp b/hotspot/src/share/vm/runt
 +
 + public:
 +  // Only the owning pthread registers a borrowed stack. Keep this separate
-+  // from the SDK's three-word V3 state, which changes on nested calls.
++  // from the three-word carrier state, which changes on nested calls.
 +  struct BambooEnvRoute {
 +    uintptr_t low;
 +    uintptr_t high;
-+    JNIEnv* private_env;
++    const void* guest_entries;
 +    uintptr_t owner_tp;
 +    // Slot routes for borrowed carriers only. Published and retired with the route.
 +    void* const* active_context;
@@ -593,11 +587,10 @@ diff --git a/hotspot/src/share/vm/runtime/thread.hpp b/hotspot/src/share/vm/runt
 diff --git a/jdk/make/mapfiles/libjava/mapfile-linux b/jdk/make/mapfiles/libjava/mapfile-linux
 --- a/jdk/make/mapfiles/libjava/mapfile-linux
 +++ b/jdk/make/mapfiles/libjava/mapfile-linux
-@@ -28,6 +28,10 @@
+@@ -28,6 +28,9 @@
  SUNWprivate_1.1 {
  	global:
  		JNI_OnLoad;
-+		BambooJDK_ExchangeGuestLoaderV1;
 +		BambooJDK_StartGuestV1;
 +		BambooJDK_StopGuestV1;
 +		BambooJDK_ArmGuestExitV1;

@@ -20,43 +20,36 @@ void bamboo_stop_array_cache();
 #endif
 
 static pthread_mutex_t loader_lock = PTHREAD_MUTEX_INITIALIZER;
-static const BambooGuestLoader* legacy_loader;
 static BambooGuestRuntime runtime_api;
 static bool active;
 static bool changing;
 static unsigned int readers;
 
-// Snapshot the selected route and pin the legacy table across callbacks.
+// Pin the active route across callbacks.
 // No lock is held over JNI, the bridge, or recursive ClassLoader activity.
 // The direct SDK stays mapped for the VM lifetime. Even after Stop, its
 // pure tag predicate must prevent stale handles from reaching Bionic.
 class BambooGuestAccess : public StackObj {
  public:
-  const BambooGuestLoader* legacy;
   const BambooGuestRuntime* direct;
   bool running;
   bool stopping;
 
   BambooGuestAccess() {
     pthread_mutex_lock(&loader_lock);
-    legacy = legacy_loader;
     direct = runtime_api.api != nullptr ? &runtime_api : nullptr;
     running = active;
     stopping = active && changing;
-    if (legacy != nullptr || running) ++readers;
+    if (running) ++readers;
     pthread_mutex_unlock(&loader_lock);
   }
 
   ~BambooGuestAccess() {
-    if (legacy != nullptr || running) {
+    if (running) {
       pthread_mutex_lock(&loader_lock);
       --readers;
       pthread_mutex_unlock(&loader_lock);
     }
-  }
-
-  bool owns(jlong handle) const {
-    return legacy != nullptr && legacy->owns(handle);
   }
 
   bool tagged(jlong handle) const {
@@ -66,21 +59,9 @@ class BambooGuestAccess : public StackObj {
 
 JNIEXPORT jint JNICALL JVM_BambooGuestLoaderStateV1() {
   pthread_mutex_lock(&loader_lock);
-  jint state = active ? BAMBOO_DIRECT : legacy_loader != nullptr ? BAMBOO_LEGACY : BAMBOO_EMPTY;
+  jint state = active ? BAMBOO_DIRECT : BAMBOO_EMPTY;
   pthread_mutex_unlock(&loader_lock);
   return state;
-}
-
-JNIEXPORT jint JNICALL JVM_BambooExchangeGuestLoaderV1(const BambooGuestLoader* expected,
-                                                       const BambooGuestLoader* next) {
-  if ((expected == nullptr) == (next == nullptr)) return JNI_ERR;
-  if (next != nullptr && (next->version != 1 || next->size != sizeof(*next) ||
-      !next->load || !next->owns || !next->find || !next->unload)) return JNI_ERR;
-  pthread_mutex_lock(&loader_lock);
-  bool allowed = !changing && !active && readers == 0 && legacy_loader == expected;
-  if (allowed) legacy_loader = next;
-  pthread_mutex_unlock(&loader_lock);
-  return allowed ? JNI_OK : JNI_ERR;
 }
 
 JNIEXPORT jint JNICALL JVM_BambooStartLoaderV1(JNIEnv* env, const BambooGuestRuntime* runtime,
@@ -92,7 +73,7 @@ JNIEXPORT jint JNICALL JVM_BambooStartLoaderV1(JNIEnv* env, const BambooGuestRun
       !api->open || !api->find || !api->close || !api->owns_handle ||
       !api->module_state || !api->retire) return EPROTO;
   pthread_mutex_lock(&loader_lock);
-  if (changing || legacy_loader != nullptr || runtime_api.api != nullptr) {
+  if (changing || runtime_api.api != nullptr) {
     pthread_mutex_unlock(&loader_lock);
     return EBUSY;
   }
@@ -147,10 +128,6 @@ static void rollback(JNIEnv* env, const gw_loader_api_v1* api, uint64_t handle) 
 
 jint os::dll_load_jni(JNIEnv* env, jobject lib, jstring name, jboolean throw_if_fail) {
   BambooGuestAccess guest;
-  if (guest.legacy != nullptr) {
-    jint status = guest.legacy->load(env, lib, name, throw_if_fail);
-    return env->ExceptionCheck() ? GW_ERROR : status;
-  }
   if (!guest.running) return GW_PASS;
   const BambooGuestRuntime* rt = guest.direct;
   if (guest.stopping) {
@@ -190,9 +167,6 @@ jint os::dll_load_jni(JNIEnv* env, jobject lib, jstring name, jboolean throw_if_
 
 jlong os::dll_lookup_jni(JNIEnv* env, const BambooGuestAccess& guest, jlong handle,
                          jstring name, jstring descriptor) {
-  if (guest.legacy != nullptr) {
-    return guest.legacy->find(env, handle, name, descriptor);
-  }
   const BambooGuestRuntime* rt = guest.direct;
   if (!guest.running || guest.stopping || rt->api->module_state(handle) != GW_MODULE_LIVE) {
     rt->failure(env, "Guest library is stale or closing");
@@ -219,10 +193,6 @@ jlong os::dll_lookup_jni(JNIEnv* env, const BambooGuestAccess& guest, jlong hand
 
 jboolean os::dll_unload_jni(JNIEnv* env, jlong handle) {
   BambooGuestAccess guest;
-  if (guest.owns(handle)) {
-    guest.legacy->unload(env, handle);
-    return JNI_TRUE;
-  }
   if (!guest.tagged(handle)) return JNI_FALSE;
   if (!guest.running) {
     guest.direct->failure(env, "Guest loader has stopped");
@@ -246,12 +216,10 @@ JNIEXPORT jint JNICALL JVM_BambooLoadGuestV1(JNIEnv* env, jobject lib, jstring n
 JNIEXPORT jboolean JNICALL JVM_BambooFindGuestV1(JNIEnv* env, jlong handle, jstring name, jlong* entry) {
   BambooGuestAccess guest;
   *entry = 0;
-  if (!guest.owns(handle)) {
-    if (!guest.tagged(handle)) return JNI_FALSE;
-    if (!guest.running) {
-      guest.direct->failure(env, "Guest loader has stopped");
-      return JNI_TRUE;
-    }
+  if (!guest.tagged(handle)) return JNI_FALSE;
+  if (!guest.running) {
+    guest.direct->failure(env, "Guest loader has stopped");
+    return JNI_TRUE;
   }
   // Only NativeLookup's exact String carries a scoped method descriptor.
   // In particular, never resolve a raw symbol for a descriptorless lookup.

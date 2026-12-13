@@ -156,7 +156,6 @@ WRAPPER_GetScalarArrayElements(T_INT, jint, Int)
 // Exercise the production loader's Start and Stop functions with mock SDK callbacks.
 #define JNIEXPORT
 #define JNICALL
-struct BambooGuestLoader {};
 struct gw_host_runtime_config {};
 constexpr int GW_LOADER_ABI_V1 = 1;
 struct gw_loader_api_v1 {

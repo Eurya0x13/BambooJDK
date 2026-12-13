@@ -1,13 +1,12 @@
 diff --git a/make/data/hotspot-symbols/symbols-unix b/make/data/hotspot-symbols/symbols-unix
 --- a/make/data/hotspot-symbols/symbols-unix
 +++ b/make/data/hotspot-symbols/symbols-unix
-@@ -59,6 +59,23 @@
+@@ -59,6 +59,21 @@
  JVM_FindClassFromCaller
  JVM_FindClassFromClass
  JVM_FindLibraryEntry
 +JVM_BambooNativeSignature
 +JVM_BambooGuestLoaderStateV1
-+JVM_BambooExchangeGuestLoaderV1
 +JVM_BambooStartLoaderV1
 +JVM_BambooStopLoaderV1
 +JVM_BambooLoadGuestV1
@@ -16,7 +15,6 @@ diff --git a/make/data/hotspot-symbols/symbols-unix b/make/data/hotspot-symbols/
 +JVM_BambooExchangeGuestStubsV1
 +JVM_BambooGuestWrapperCountV1
 +JVM_BambooGuestInlineCountV1
-+JVM_BambooChangeEnvRouterV1
 +JVM_BambooChangeSlotRouterV1
 +JVM_BambooChangeArrayRouterV1
 +JVM_BambooChangePeerRouterV1
@@ -37,7 +35,7 @@ diff --git a/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp b/src/hotspot/cpu
  nmethod* SharedRuntime::generate_native_wrapper(MacroAssembler* masm,
                                                  const methodHandle& method,
                                                  int compile_id,
-@@ -1825,7 +1827,35 @@
+@@ -1825,7 +1827,33 @@
      __ stlrw(rscratch1, rscratch2);
    }
  
@@ -48,20 +46,18 @@ diff --git a/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp b/src/hotspot/cpu
 +  if (guest_slot != nullptr) {
 +    // rt_call uses rscratch1 (x8). Dispatch loads the current binding via x17.
 +    __ mov(r17, guest_slot);
-+    if (guest->version >= 2) {
-+      // Pass the address of this carrier's cache, never its current value.
-+      __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
-+    }
++    // Pass the address of this carrier's cache, never its current value.
++    __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
 +    native_func = (address)guest->dispatch;
 +  }
 +#endif
 +#if defined(__ANDROID__) && defined(PRODUCT)
 +  Label guest_call;
 +  int guest_args = 0;
-+  if (guest_slot != nullptr && (guest->version == 3 || guest->version == 5) &&
++  if (guest_slot != nullptr &&
 +      !method->is_synchronized() &&
 +      out_arg_slots == 0) {
-+    guest_args = bamboo_inline_args(out_sig_bt, total_c_args, ret_type, guest->version == 5);
++    guest_args = bamboo_inline_args(out_sig_bt, total_c_args, ret_type);
 +  }
 +  if (guest_args != 0) {
 +    __ bl(guest_call);
@@ -74,20 +70,20 @@ diff --git a/src/hotspot/cpu/aarch64/sharedRuntime_aarch64.cpp b/src/hotspot/cpu
  
    __ bind(native_return);
  
-@@ -2144,6 +2174,12 @@
+@@ -2144,6 +2172,12 @@
    }
  
  
 +#if defined(__ANDROID__) && defined(PRODUCT)
 +  if (guest_args != 0) {
 +    __ bind(guest_call);
-+    bamboo_emit_inline(masm, (const BambooGuestStubsV3*)guest, guest_args);
++    bamboo_emit_inline(masm, guest, guest_args);
 +  }
 +#endif
    __ flush();
  
    nmethod *nm = nmethod::new_native_nmethod(method,
-@@ -2155,6 +2191,17 @@
+@@ -2155,6 +2189,17 @@
                                              (is_static ? in_ByteSize(klass_offset) : in_ByteSize(receiver_offset)),
                                              in_ByteSize(lock_slot_offset*VMRegImpl::stack_slot_size),
                                              oop_maps);
@@ -465,8 +461,8 @@ diff --git a/src/hotspot/share/runtime/thread.hpp b/src/hotspot/share/runtime/th
 + private:
 +#if defined(__ANDROID__) && defined(AARCH64)
 +  // Keep the carrier cache last so existing offsets do not move. Only the
-+  // owning pthread may access these non-oop pointers. V2 uses tls alone.
-+  // V3 enter/leave save and restore guest_sp and domain for nested borrows.
++  // owning pthread may access these non-oop pointers.
++  // The VM saves and restores guest_sp and domain for nested borrows.
 +  struct {
 +    void* tls;
 +    void* guest_sp;
@@ -475,11 +471,11 @@ diff --git a/src/hotspot/share/runtime/thread.hpp b/src/hotspot/share/runtime/th
 +
 + public:
 +  // Only the owning pthread registers a borrowed stack. Keep this separate
-+  // from the SDK's three-word V3 state, which changes on nested calls.
++  // from the three-word carrier state, which changes on nested calls.
 +  struct BambooEnvRoute {
 +    uintptr_t low;
 +    uintptr_t high;
-+    JNIEnv* private_env;
++    const void* guest_entries;
 +    uintptr_t owner_tp;
 +    // Slot routes for borrowed carriers only. Published and retired with the route.
 +    void* const* active_context;

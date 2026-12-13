@@ -13,15 +13,11 @@ struct BambooGuestStubs {
   void* stubs;
   void* slots;
   void* dispatch;
-};
-
-static_assert(sizeof(BambooGuestStubs) == 32 && sizeof(void*) == 8, "Guest stub ABI v1");
-struct BambooGuestStubsV3 {
-  BambooGuestStubs base;
   void* enter;
   void* leave;
 };
-static_assert(sizeof(BambooGuestStubsV3) == 48, "Guest stub ABI v3");
+
+static_assert(sizeof(BambooGuestStubs) == 48 && sizeof(void*) == 8, "Guest stub ABI v5");
 static jlong bamboo_guest_inline_count = 0;
 static constexpr uintptr_t bamboo_stub_count = 2048;
 static constexpr uintptr_t bamboo_stub_stride = 16;
@@ -41,15 +37,10 @@ JVM_BambooExchangeGuestStubsV1(const BambooGuestStubs* expected, const BambooGue
     return JNI_ERR;
   }
   if (next != nullptr) {
-    if (next->version == 3 || next->version == 5) {
-      if (next->size != sizeof(BambooGuestStubsV3)) return JNI_ERR;
-      const BambooGuestStubsV3* v3 = (const BambooGuestStubsV3*)next;
-      if (!v3->enter || !v3->leave ||
-          !is_aligned(v3->enter, NativeInstruction::instruction_size) ||
-          !is_aligned(v3->leave, NativeInstruction::instruction_size)) return JNI_ERR;
-    } else if ((next->version != 1 && next->version != 2) || next->size != sizeof(*next)) {
-      return JNI_ERR;
-    }
+    if (next->version != 5 || next->size != sizeof(*next) ||
+        !next->enter || !next->leave ||
+        !is_aligned(next->enter, NativeInstruction::instruction_size) ||
+        !is_aligned(next->leave, NativeInstruction::instruction_size)) return JNI_ERR;
     if (next->stubs == nullptr || !is_aligned(next->stubs, bamboo_stub_stride) ||
         next->slots == nullptr || !is_aligned(next->slots, sizeof(void*)) ||
         next->dispatch == nullptr || !is_aligned(next->dispatch, NativeInstruction::instruction_size) ||
@@ -90,14 +81,13 @@ static bool bamboo_reference(BasicType t) { return t == T_OBJECT || t == T_ARRAY
 // object_move has already converted oop arguments to mapped JNI handles.
 // V5 enter/leave use the same handle contract here as in the interpreter.
 // Leave returns a Host handle in x0, resolved after the native transition.
-static int bamboo_inline_args(const BasicType* sig, int length, BasicType result,
-                              bool allow_handles) {
+static int bamboo_inline_args(const BasicType* sig, int length, BasicType result) {
   if (length < 2 || sig[0] != T_ADDRESS || sig[1] != T_OBJECT ||
       (result != T_VOID && !bamboo_integral(result) &&
-       !(allow_handles && bamboo_reference(result)))) return 0;
+       !bamboo_reference(result))) return 0;
   int count = 2; // JNIEnv* and receiver or class
   for (int i = 2; i < length; ++i) {
-    if (!bamboo_integral(sig[i]) && !(allow_handles && bamboo_reference(sig[i]))) return 0;
+    if (!bamboo_integral(sig[i]) && !bamboo_reference(sig[i])) return 0;
     if (++count > Argument::n_int_register_parameters_c) return 0;
     // Only a long consumes two signature slots but a single GPR.
     if (sig[i] == T_LONG && (++i == length || sig[i] != T_VOID)) return 0;
@@ -106,7 +96,7 @@ static int bamboo_inline_args(const BasicType* sig, int length, BasicType result
 }
 
 // Local BL preserves native_return. Frame = saved regs + xregs[8] + 608 bytes.
-static void bamboo_emit_inline(MacroAssembler* masm, const BambooGuestStubsV3* table,
+static void bamboo_emit_inline(MacroAssembler* masm, const BambooGuestStubs* table,
                                int args) {
   constexpr int frame_size = 704, xregs = 32, state = 96, domain = 112;
   constexpr int host_sp = 0, host_x18 = 120, host_fp = 192;
@@ -119,7 +109,6 @@ static void bamboo_emit_inline(MacroAssembler* masm, const BambooGuestStubsV3* t
                 std::is_integral<decltype(host_fp)>::value,
                 "Guest offsets must select Address(Register, integral)");
   constexpr int vm_tail = state + 576;
-  constexpr int saved_version = frame_size + wordSize;
   static_assert(vm_tail + 32 == frame_size, "V5 reserves the last 32 bytes for the VM");
   Label dispatch, done, fpcr_ok, fpsr_ok;
   // Preserve x17, x15 and JNI arguments for tagged dispatch.
@@ -149,10 +138,8 @@ static void bamboo_emit_inline(MacroAssembler* masm, const BambooGuestStubsV3* t
   __ add(r2, sp, xregs);
   __ add(r3, sp, state);
   if (table == nullptr) {
-    __ ldp(r8, r9, Address(r14, offsetof(BambooGuestStubsV3, enter)));
-    __ ldrw(r13, Address(r14, offsetof(BambooGuestStubs, version)));
+    __ ldp(r8, r9, Address(r14, offsetof(BambooGuestStubs, enter)));
     __ str(r9, Address(sp, frame_size));
-    __ strw(r13, Address(sp, saved_version));
     __ blr(r8);
   } else {
 #if BAMBOO_JAVA >= 21
@@ -175,20 +162,12 @@ static void bamboo_emit_inline(MacroAssembler* masm, const BambooGuestStubsV3* t
   __ ldp(r0, r9, Address(sp, state)); // Guest env and stack pointer
   // Only a successful V5 enter transfers ownership. Preserve the TLS
   // cache at word zero, even across nested Guest -> Java -> Guest calls.
-  if (table == nullptr || table->base.version == 5) {
-    Label skip_v3;
-    if (table == nullptr) {
-      __ ldrw(r13, Address(sp, saved_version));
-      __ cmpw(r13, 5);
-      __ br(Assembler::NE, skip_v3);
-    }
-    __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
-    __ add(r12, sp, vm_tail);
-    __ ldp(r10, r11, Address(r15, wordSize));
-    __ stp(r10, r11, Address(r12));
-    __ stp(r9, r20, Address(r15, wordSize));
-    __ bind(skip_v3);
-  }
+  __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
+  __ add(r12, sp, vm_tail);
+  __ ldp(r10, r11, Address(r15, wordSize));
+  __ stp(r10, r11, Address(r12));
+  __ stp(r9, r20, Address(r15, wordSize));
+
   __ ldr(r1, Address(sp, xregs + wordSize));
   for (int i = 2; i < args; i += 2) {
     Address slot(sp, xregs + i * wordSize);
@@ -217,19 +196,11 @@ static void bamboo_emit_inline(MacroAssembler* masm, const BambooGuestStubsV3* t
   __ bind(fpsr_ok);
   __ mov(sp, rfp);
   // Restore the enclosing borrow before leave can invoke JNI again.
-  if (table == nullptr || table->base.version == 5) {
-    Label skip_v3;
-    if (table == nullptr) {
-      __ ldrw(r13, Address(sp, saved_version));
-      __ cmpw(r13, 5);
-      __ br(Assembler::NE, skip_v3);
-    }
-    __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
-    __ add(r12, sp, vm_tail);
-    __ ldp(r10, r11, Address(r12));
-    __ stp(r10, r11, Address(r15, wordSize));
-    __ bind(skip_v3);
-  }
+  __ lea(r15, Address(rthread, JavaThread::bamboo_carrier_tls_offset()));
+  __ add(r12, sp, vm_tail);
+  __ ldp(r10, r11, Address(r12));
+  __ stp(r10, r11, Address(r15, wordSize));
+
   __ add(r1, sp, state);
   if (table == nullptr) {
     __ ldr(r8, Address(sp, frame_size));
@@ -252,7 +223,7 @@ static void bamboo_emit_inline(MacroAssembler* masm, const BambooGuestStubsV3* t
   if (table == nullptr) {
     __ ldr(r16, Address(r14, offsetof(BambooGuestStubs, dispatch)));
   } else {
-    __ lea(r16, RuntimeAddress((address)table->base.dispatch));
+    __ lea(r16, RuntimeAddress((address)table->dispatch));
   }
   __ br(r16);
 }
@@ -265,13 +236,6 @@ void bamboo_select_interpreter_target(MacroAssembler* masm, Label& guest_entry) 
   __ mov(r14, (address)&bamboo_guest_stubs);
   __ ldar(r14, r14);
   __ cbz(r14, ordinary);
-  __ ldrw(r11, Address(r14, offsetof(BambooGuestStubs, version)));
-  Label inline_version;
-  __ cmpw(r11, 3);
-  __ br(Assembler::EQ, inline_version);
-  __ cmpw(r11, 5);
-  __ br(Assembler::NE, ordinary);
-  __ bind(inline_version);
   __ ldr(r11, Address(r14, offsetof(BambooGuestStubs, stubs)));
   __ sub(r11, r10, r11);
   __ lsr(r13, r11, exact_log2(bamboo_stub_count * bamboo_stub_stride));

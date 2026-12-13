@@ -9,65 +9,39 @@
 _Static_assert(GUEST_API_SIZE == 56 && sizeof(struct gw_loader_error) == 516 &&
                sizeof(struct gw_loader_library) == 16, "Guest loader ABI v1");
 
-struct gw_host_runtime_config;
-struct gw_jni_guest_stubs_v1 {
+struct gw_jni_guest_stubs_v5 {
     uint32_t version, size;
-    const void *stubs, *slots, *dispatch;
+    const void *stubs, *slots, *dispatch, *enter, *leave;
 };
-struct gw_jni_guest_stubs_v3 {
-    struct gw_jni_guest_stubs_v1 base;
-    void *enter, *leave;
-};
-_Static_assert(sizeof(struct gw_jni_guest_stubs_v3) == 48, "Guest stub ABI v3");
-typedef const struct gw_jni_guest_stubs_v3 *(*GuestStubsV3)(void);
+_Static_assert(sizeof(struct gw_jni_guest_stubs_v5) == 48, "Guest stub ABI v5");
 typedef const struct gw_loader_api_v1 *(*GuestQuery)(uint32_t, size_t);
-typedef const struct gw_jni_guest_stubs_v1 *(*GuestStubs)(void);
+typedef const struct gw_jni_guest_stubs_v5 *(*GuestStubs)(void);
 typedef int (*GuestStart)(JNIEnv *, const struct gw_host_runtime_config *);
 typedef int (*GuestShutdown)(void);
 typedef int (*GuestDetach)(JNIEnv *);
-typedef int (*GuestEnvRouter)(JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t);
-typedef int (*GuestSetEnvRouter)(GuestEnvRouter);
 struct gw_jni_route_slot_v1;
-typedef int (*GuestSlotRouter)(JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t,
+typedef int (*GuestSlotRouter)(JNIEnv *, uintptr_t, uintptr_t, const void *, size_t,
                                 void *const *, const struct gw_jni_route_slot_v1 *);
-typedef int (*GuestSetSlotRouter)(GuestSlotRouter);
 extern int JNICALL JVM_BambooChangeSlotRouterV1(
-    JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t, void *const *, const struct gw_jni_route_slot_v1 *);
+    JNIEnv *, uintptr_t, uintptr_t, const void *, size_t, void *const *, const struct gw_jni_route_slot_v1 *);
 extern int JNICALL JVM_BambooChangeArrayRouterV1(
-    JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t, void *const *, const struct gw_jni_route_slot_v1 *);
-typedef int (*GuestPeerRouter)(JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t, uintptr_t);
-typedef int (*GuestSetPeerRouter)(GuestPeerRouter);
+    JNIEnv *, uintptr_t, uintptr_t, const void *, size_t, void *const *, const struct gw_jni_route_slot_v1 *);
+typedef int (*GuestPeerRouter)(JNIEnv *, uintptr_t, uintptr_t, const void *, size_t, uintptr_t);
+typedef int (*GuestSetCarrierRouter)(GuestSlotRouter, GuestSlotRouter, GuestPeerRouter);
 extern int JNICALL JVM_BambooChangePeerRouterV1(
-    JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t, uintptr_t);
-extern int JNICALL JVM_BambooChangeEnvRouterV1(
-    JNIEnv *, uintptr_t, uintptr_t, JNIEnv *, size_t);
+    JNIEnv *, uintptr_t, uintptr_t, const void *, size_t, uintptr_t);
 typedef jint (JNICALL *GuestExit)(JNIEnv *);
 extern void JNICALL JVM_BambooSetGuestDetachV1(GuestDetach);
 extern jint JNICALL JVM_BambooSetGuestExitV1(GuestExit);
 extern jint JNICALL JVM_BambooExchangeGuestStubsV1(
-    const struct gw_jni_guest_stubs_v1 *, const struct gw_jni_guest_stubs_v1 *);
+    const struct gw_jni_guest_stubs_v5 *, const struct gw_jni_guest_stubs_v5 *);
 
-// Serialize lifecycle and legacy ownership changes, never JNI dispatch.
+// Serialize lifecycle changes, never JNI dispatch.
 // A bridge callback re-entering the lifecycle must fail instead of blocking.
 static pthread_mutex_t guestLock = PTHREAD_MUTEX_INITIALIZER;
-static const struct gw_jni_guest_stubs_v1 *guestStubs;
+static const struct gw_jni_guest_stubs_v5 *guestStubs;
 static int guestStarted;
 #endif
-
-// Install only into an empty slot and only remove the caller's own table.
-JNIEXPORT jint JNICALL
-BambooJDK_ExchangeGuestLoaderV1(const BambooGuestLoader *expected,
-                                const BambooGuestLoader *next)
-{
-#if defined(__ANDROID__) && defined(__aarch64__)
-    if (pthread_mutex_trylock(&guestLock)) return JNI_ERR;
-#endif
-    jint result = JVM_BambooExchangeGuestLoaderV1(expected, next);
-#if defined(__ANDROID__) && defined(__aarch64__)
-    pthread_mutex_unlock(&guestLock);
-#endif
-    return result;
-}
 
 #if BAMBOO_JAVA == 8
 static jfieldID loadedID;
@@ -164,30 +138,20 @@ static int startGuest(JNIEnv *env, void *bridge, const void *config)
     GuestStart start = (GuestStart)dlsym(bridge, "gw_host_runtime_start");
     GuestShutdown stop = (GuestShutdown)dlsym(bridge, "gw_host_runtime_shutdown");
     GuestDetach detach = (GuestDetach)dlsym(bridge, "gw_host_runtime_detach_v1");
-    GuestStubs getV1 = (GuestStubs)dlsym(bridge, "gw_jni_get_guest_stubs_v1");
-    GuestStubs getV2 = (GuestStubs)dlsym(bridge, "gw_jni_get_guest_stubs_v2");
-    GuestStubsV3 getV3 = (GuestStubsV3)dlsym(bridge, "gw_jni_get_guest_stubs_v3");
-    GuestStubsV3 getV5 = (GuestStubsV3)dlsym(bridge, "gw_jni_get_guest_stubs_v5");
-    if (!query || !start || !stop || !getV1) return ENOSYS;
+    GuestStubs getStubs = (GuestStubs)dlsym(bridge, "gw_jni_get_guest_stubs_v5");
+    GuestSetCarrierRouter offer =
+        (GuestSetCarrierRouter)dlsym(bridge, "gw_jni_set_carrier_router_v1");
+    if (!query || !start || !stop || !detach || !getStubs || !offer) return ENOSYS;
 
     const struct gw_loader_api_v1 *api = query(GW_LOADER_ABI_V1, GUEST_API_SIZE);
     if (!api || api->abi_version != GW_LOADER_ABI_V1 || api->struct_size < GUEST_API_SIZE ||
         !api->open || !api->find || !api->close || !api->owns_handle ||
         !api->module_state || !api->retire) return EPROTO;
-    // A present getter is authoritative, including NULL (ordinary JNI).
-    GuestStubsV3 latest = getV5 ? getV5 : getV3;
-    const struct gw_jni_guest_stubs_v3 *wide = latest ? latest() : NULL;
-    const struct gw_jni_guest_stubs_v1 *stubs = latest ? (wide ? &wide->base : NULL)
-                                                      : (getV2 ? getV2() : getV1());
-    if (stubs) {
-        if (wide) {
-            if (stubs->version != (getV5 ? 5u : 3u) || stubs->size != sizeof(*wide) ||
-                !wide->enter || !wide->leave) return EPROTO;
-        } else if (stubs->version != (getV2 ? 2u : 1u) || stubs->size != sizeof(*stubs)) {
-            return EPROTO;
-        }
-        if (JVM_BambooExchangeGuestStubsV1(NULL, stubs) != JNI_OK) return EBUSY;
-    }
+    const struct gw_jni_guest_stubs_v5 *stubs = getStubs();
+    if (!stubs || stubs->version != 5 || stubs->size != sizeof(*stubs) ||
+        !stubs->stubs || !stubs->slots || !stubs->dispatch ||
+        !stubs->enter || !stubs->leave) return EPROTO;
+    if (JVM_BambooExchangeGuestStubsV1(NULL, stubs) != JNI_OK) return EBUSY;
     const BambooGuestRuntime runtime = {
 #if BAMBOO_JAVA >= 21
         api, start, stop, JNU_GetStringPlatformCharsStrict,
@@ -196,30 +160,17 @@ static int startGuest(JNIEnv *env, void *bridge, const void *config)
 #endif
         JNU_ReleaseStringPlatformChars, guestPublish, guestFailure
     };
-    // The SDK may opt into the resident VM callback before it creates any
-    // carriers. A setter failure follows the same rollback as failed start.
-    GuestSetEnvRouter offer = (GuestSetEnvRouter)dlsym(bridge, "gw_jni_set_env_router_v1");
-    GuestSetPeerRouter peer = (GuestSetPeerRouter)dlsym(bridge, "gw_jni_set_peer_router_v1");
-    int rc = offer ? offer(JVM_BambooChangeEnvRouterV1) : 0;
-    if (!rc && peer) rc = peer(JVM_BambooChangePeerRouterV1);
-    if (!rc && offer) {
-        GuestSetSlotRouter offerSlots =
-            (GuestSetSlotRouter)dlsym(bridge, "gw_jni_set_slot_router_v1");
-        if (offerSlots) rc = offerSlots(JVM_BambooChangeSlotRouterV1);
-        if (!rc && offerSlots) {
-            GuestSetSlotRouter offerArrays =
-                (GuestSetSlotRouter)dlsym(bridge, "gw_jni_set_array_router_v1");
-            if (offerArrays) rc = offerArrays(JVM_BambooChangeArrayRouterV1);
-        }
-    }
+    // Install the complete router before the SDK creates any carriers.
+    int rc = offer(JVM_BambooChangeSlotRouterV1, JVM_BambooChangeArrayRouterV1,
+                   JVM_BambooChangePeerRouterV1);
     if (!rc) rc = JVM_BambooStartLoaderV1(env, &runtime, config);
     if (rc) {
-        if (stubs && JVM_BambooExchangeGuestStubsV1(stubs, NULL) != JNI_OK) return EIO;
+        if (JVM_BambooExchangeGuestStubsV1(stubs, NULL) != JNI_OK) return EIO;
         return rc;
     }
     guestStubs = stubs;
     guestStarted = 1;
-    if (detach) JVM_BambooSetGuestDetachV1(detach);
+    JVM_BambooSetGuestDetachV1(detach);
     return 0;
 }
 
@@ -247,7 +198,7 @@ static int stopGuest(void)
     if (!rc) {
         JVM_BambooSetGuestDetachV1(NULL);
         JVM_BambooSetGuestExitV1(NULL);
-        if (guestStubs && JVM_BambooExchangeGuestStubsV1(guestStubs, NULL) != JNI_OK) rc = EIO;
+        if (JVM_BambooExchangeGuestStubsV1(guestStubs, NULL) != JNI_OK) rc = EIO;
     }
     return rc;
 }
