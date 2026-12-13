@@ -42,6 +42,16 @@ def fetch(url, path, sha):
         temp.unlink(missing_ok=True)
 
 
+def fetch_freetype(path):
+    sha = "955e17244e9b38adb0c98df66abb50467312e6bb70eac07e49ce6bd1a20e809a"
+    archive = "releases/freetype/freetype-2.10.0.tar.gz"
+    try:
+        fetch(f"https://download-mirror.savannah.gnu.org/{archive}", path, sha)
+    except subprocess.CalledProcessError:
+        # Retry transfer failures only. A checksum mismatch must stop the build.
+        fetch(f"https://download.savannah.gnu.org/{archive}", path, sha)
+
+
 def layout(major):
     if major == "8":
         return (["jdk/src/share/native/java/net", "jdk/src/solaris/native/java/net",
@@ -372,8 +382,7 @@ def main():
     fetch(f"https://codeload.github.com/openjdk/jdk{v}u/tar.gz/{pins['openjdk'][:12]}", source, pins["source_sha256"])
     fetch(f"https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre{v}/{runtime.name}", runtime, pins["aamc_sha256"])
     freetype = cache / "freetype-2.10.0.tar.gz"
-    fetch("https://download.savannah.gnu.org/releases/freetype/freetype-2.10.0.tar.gz",
-          freetype, "955e17244e9b38adb0c98df66abb50467312e6bb70eac07e49ce6bd1a20e809a")
+    fetch_freetype(freetype)
     with tempfile.TemporaryDirectory(dir=out, prefix=f".jdk{v}-") as temp:
         work = Path(temp)
         ndk = Path(os.environ["ANDROID_NDK_HOME"]).resolve()
