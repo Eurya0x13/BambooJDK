@@ -204,6 +204,14 @@ destructors. With a cleared context or an empty fast entry, including
 variadic calls and GetJavaVM, the router selects the JNI function from
 `guest_entries` and preserves the real environment and all arguments.
 
+Borrowed carriers accept a thread-local copy of the Host JNI table when
+every callable entry matches the live Host table. The four reserved words
+remain writable per thread, including LWJGL's EnvData and GL capabilities.
+Withdrawal restores the original table when those words are unchanged.
+If they changed, HotSpot keeps them in a thread-local copy of the current
+Host table. The provider must cache the live Host table from its owner
+thread before routing and read its slots at call time.
+
 For a paired GNU thread the Bionic helper registers its own environment
 with the peer's stack and thread pointer. Calls on the peer use the JNI
 vector for SDK RPC. Only the helper's own stack and thread pointer can

@@ -1,5 +1,5 @@
 #if defined(__ANDROID__) && defined(AARCH64)
-// One immutable table for all registered carriers. No stack frame, calls or
+// Immutable templates for per-carrier JNI dispatch. No stack frame, calls or
 // compiler TLS before classification: both domains can have the same TP.
 // x16 holds the byte offset, including the four reserved entries. Preserve
 // x1..x8, FP arguments, stacked/variadic arguments, x18 and the caller's LR.
@@ -84,7 +84,7 @@ bamboo_env_limit:
   .popsection
 )");
 
-// A cached entry may be invoked on another registered carrier, on an
+// A cached entry may be invoked on another registered carrier, on a
 // paired GNU thread or ordinary Host thread.
 // Both routing tables use the very same entry addresses. Classify the
 // environment passed now, irrespective of where this pointer was cached.
@@ -96,10 +96,18 @@ void bamboo_route_jni() {
   asm volatile(R"(
     cbz x0, 8f
     ldar x17, [x0]
-    adrp x9, bamboo_env_table
-    add x9, x9, :lo12:bamboo_env_table
+    cbz x17, 8f
+    adrp x9, bamboo_peer_table
+    add x9, x9, :lo12:bamboo_peer_table
     add x11, x0, %[route_delta]
     cmp x17, x9
+    b.eq 10f
+    // The thread may have copied our view again. GetVersion is the first
+    // callable slot. Never use reserved words as route markers.
+    ldr x12, [x17, #32]
+    adrp x9, bamboo_env_first
+    add x9, x9, :lo12:bamboo_env_first
+    cmp x12, x9
     b.ne 4f
     ldp x14, x15, [x11, %[entries]]
     ldp x12, x13, [x11]
@@ -116,6 +124,7 @@ void bamboo_route_jni() {
     // The table is immutable. The owner clears *active_context before
     // GNU TLS destructors and keeps the slot alive until unregistration.
     ldp x12, x17, [x11, %[direct]]
+    cbz x17, 8f
     ldr x12, [x12]
     add x17, x17, x16, lsl #1
     ldp x17, x9, [x17]
@@ -139,14 +148,18 @@ void bamboo_route_jni() {
     ldr x17, [x17, :lo12:bamboo_host_table]
     b 5f
 4:
-    adrp x9, bamboo_peer_table
-    add x9, x9, :lo12:bamboo_peer_table
-    cmp x17, x9
-    b.eq 10f
+    // A cached router can be used after withdrawal on an ordinary
+    // Host table or its local copy. Never tail-call an unknown target.
     adrp x9, bamboo_host_table
     ldr x9, [x9, :lo12:bamboo_host_table]
     cmp x17, x9
+    b.eq 5f
+    add x10, x9, x16
+    ldar x10, [x10]
+    ldr x12, [x17, x16]
+    cmp x12, x10
     b.ne 8f
+    mov x17, x9
 5:
     sub x10, x0, %[env]
     ldr x11, [x10, %[base]]
@@ -234,6 +247,31 @@ struct BambooPeerOwners {
 };
 static __thread BambooPeerOwners bamboo_peer_owners;
 
+// LWJGL copies the function vector and uses reserved2 for EnvData and
+// reserved3 for the current GL capabilities. Never patch or free that
+// allocation. Keep each borrowed view writable and local to its owner.
+// This TLS is accessed only on the attached Host stack, never in a stub.
+struct BambooLocalTable {
+  JNINativeInterface_ view;
+  const JNINativeInterface_* original;
+  void* reserved[4];
+};
+static __thread BambooLocalTable bamboo_local_table;
+
+static bool bamboo_same_functions(const JNINativeInterface_* candidate,
+                                  const JNINativeInterface_* expected) {
+  if (candidate == nullptr || ((uintptr_t)candidate & (sizeof(void*) - 1))) return false;
+  if (candidate == expected) return true;
+  // JVMTI may replace Host slots individually at a safepoint. An unrecognized
+  // snapshot is rejected before any route or external table is changed.
+  for (size_t i = 4; i < sizeof(*candidate) / sizeof(void*); ++i) {
+    uintptr_t value;
+    memcpy(&value, (const char*)candidate + i * sizeof(void*), sizeof(value));
+    if (value != __atomic_load_n((const uintptr_t*)expected + i, __ATOMIC_ACQUIRE)) return false;
+  }
+  return true;
+}
+
 static int bamboo_change_route(JNIEnv* env, uintptr_t low, uintptr_t high,
                                const void* guest_entries, size_t slots,
                                bool paired, uintptr_t peer_tp,
@@ -245,15 +283,40 @@ static int bamboo_change_route(JNIEnv* env, uintptr_t low, uintptr_t high,
   JavaThread* jt = static_cast<JavaThread*>(current);
   if (jt->jni_environment() != env || (address)&current >= jt->stack_base() || (address)&current < jt->stack_base() - jt->stack_size()) return EPERM;
   JavaThread::BambooEnvRoute* route = jt->bamboo_env_route();
-  JNINativeInterface_* table = paired ? &bamboo_peer_table : &bamboo_env_table;
+  const JNINativeInterface_* current_table = __atomic_load_n(&env->functions, __ATOMIC_ACQUIRE);
+  const size_t reserved = 4 * sizeof(void*);
   if (low == 0 && high == 0 && guest_entries == nullptr && slots == 0 && peer_tp == 0) {
-    if (env->functions != table) return ENOENT;
-    __atomic_store_n(&env->functions, bamboo_host_table, __ATOMIC_RELEASE);
+    if (!route->guest_entries || paired != (route->slot_table == nullptr)) return ENOENT;
+    const JNINativeInterface_* restore = bamboo_host_table;
+    if (paired) {
+      if (current_table != &bamboo_peer_table) return ENOENT;
+    } else {
+      BambooLocalTable& local = bamboo_local_table;
+      if (!bamboo_same_functions(current_table, &bamboo_env_table)) return ENOENT;
+      restore = local.original;
+      // A capabilities switch or a new copy may have occurred while routed.
+      // Keep the latest values without writing through a foreign pointer.
+      // LWJGL owns the previous copy and may already have freed it in
+      // its pthread destructor. Never dereference it during withdrawal.
+      if (memcmp(current_table, local.reserved, reserved) != 0) {
+        if (current_table != &local.view) memcpy(&local.view, current_table, reserved);
+        restore = &local.view;
+      }
+      if (restore == &local.view) {
+        for (size_t i = 4; i < sizeof(local.view) / sizeof(void*); ++i) {
+          uintptr_t value = __atomic_load_n((uintptr_t*)bamboo_host_table + i, __ATOMIC_ACQUIRE);
+          memcpy((char*)&local.view + i * sizeof(void*), &value, sizeof(value));
+        }
+      }
+      local.original = nullptr;
+    }
+    __atomic_store_n(&env->functions, restore, __ATOMIC_RELEASE);
     *route = {};
     if (paired) bamboo_peer_owners = {};
     return 0;
   }
-  if (env->functions != bamboo_host_table) return EBUSY;
+  if (route->guest_entries || (paired ? current_table != bamboo_host_table
+                                      : !bamboo_same_functions(current_table, bamboo_host_table))) return EBUSY;
   uintptr_t owner = (uintptr_t)__builtin_thread_pointer();
   if (paired && (peer_tp == 0 || peer_tp == owner)) return EINVAL;
   if (low == 0 || low >= high || ((low | high) & 15) != 0 ||
@@ -264,9 +327,18 @@ static int bamboo_change_route(JNIEnv* env, uintptr_t low, uintptr_t high,
       guest_entries == bamboo_host_table || guest_entries == &bamboo_env_table ||
       guest_entries == &bamboo_peer_table ||
       bamboo_contains_router(static_cast<const JNINativeInterface_*>(guest_entries))) return EINVAL;
+  JNINativeInterface_* table = &bamboo_peer_table;
   if (paired) {
     bamboo_peer_owners = {owner, peer_tp};
     owner = (uintptr_t)&bamboo_peer_owners;
+  } else {
+    BambooLocalTable& local = bamboo_local_table;
+    local.original = current_table;
+    table = &local.view;
+    memcpy(local.reserved, current_table, reserved);
+    memcpy(table, local.reserved, reserved);
+    memcpy((char*)table + reserved, (const char*)&bamboo_env_table + reserved,
+           sizeof(*table) - reserved);
   }
   *route = {low, high, guest_entries, owner, active_context, slot_table, vm_array_cache};
   __atomic_store_n(&env->functions, table, __ATOMIC_RELEASE);

@@ -56,6 +56,16 @@ jobs:
             -I"$RUNNER_TEMP" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
             -Isrc/guest tests/GuestCarrierCheck.c -o "$RUNNER_TEMP/guest-carrier"
           "$RUNNER_TEMP/guest-carrier"
+      - name: Check copied JNI tables on AArch64
+        env:
+          MAJOR: ${{ matrix.java }}
+        run: |
+          sudo apt-get install -y g++-aarch64-linux-gnu qemu-user
+          printf '#define BAMBOO_JAVA %s\n' "$MAJOR" > "$RUNNER_TEMP/bambooVersion.h"
+          clang++ --target=aarch64-linux-gnu --gcc-toolchain=/usr -std=gnu++17 -O2 -Werror -static -pthread \
+            -I"$RUNNER_TEMP" -I"$BOOT_JDK/include" -I"$BOOT_JDK/include/linux" \
+            -Isrc/guest tests/GuestRouterCheck.cpp -o "$RUNNER_TEMP/guest-router"
+          qemu-aarch64 "$RUNNER_TEMP/guest-router"
       - name: Check AArch64 logical immediate encoding
         if: matrix.java == 8
         run: |
